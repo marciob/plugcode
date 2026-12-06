@@ -54,4 +54,4 @@ case ":$PATH:" in
   *":$DIR:"*) ;;
   *) echo "plugcode: add $DIR to your PATH" ;;
 esac
-echo "plugcode: next, run: plugcode init"
+echo "plugcode: next, run: plugcode ui  (it makes the configuration file and opens the configuration page)"
