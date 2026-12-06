@@ -14,7 +14,9 @@ Claude  ──► /mcp/all  ───┤    plugcode     ├──► files  (lo
 Cursor  ──► /mcp/code ───┘                 └──► notes  (remote)
 ```
 
-- **Small.** One static binary of 2.0 MB. About 2 MB of memory when idle. No runtime, no
+![The plugcode configuration page: servers as rows, endpoints as columns, a checkbox in each cell](docs/images/grid.png)
+
+- **Small.** One static binary of 2.2 MB, with the configuration page in it. About 2 MB of memory when idle. No runtime, no
   database, no Docker.
 - **Any mix.** Local servers (stdio) and remote servers (Streamable HTTP, and the old
   HTTP+SSE) together.
@@ -77,6 +79,28 @@ From the source: `cargo install --git https://github.com/marciob/plugcode plugco
    `Authorization: Bearer <token>`.
 
 To see what each endpoint shows, run `plugcode check`.
+
+## Configure in the browser
+
+```sh
+plugcode ui
+```
+
+The command opens a page with one grid: the servers are the rows, the endpoints are the
+columns. Check a cell to give an endpoint a server, or open a server to choose its tools
+one by one. The page also adds servers (with a connection test), makes endpoints and
+tokens, and shows the lines to paste in Claude Code, Cursor and other clients.
+
+| Add a server and test the connection | Connect a client to an endpoint |
+|---|---|
+| ![The sheet to add a server, after a connection test that found 5 tools](docs/images/add-server.png) | ![The sheet that shows the address, the token and the command for Claude Code](docs/images/connect.png) |
+
+- Nothing is written until you click **Save**. Then the gateway reads the file again.
+- `plugcode ui` also starts the gateway when it does not run yet.
+- The page listens only on `127.0.0.1`, and only the address that the command prints opens
+  it: that address holds a key that is new for each run.
+- The page writes the file again from its own data. Comments in the file are not kept;
+  the old file is kept as `plugcode.toml.bak`.
 
 ## Endpoints
 

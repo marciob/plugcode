@@ -11,3 +11,5 @@ __pycache__/
 /bench/results/*.log
 ai-docs/
 /bench/NOTES.md
+.ui-not-ai/
+ui-memory.md

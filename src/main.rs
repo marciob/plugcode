@@ -3,6 +3,7 @@
 mod config;
 mod gateway;
 mod server;
+mod ui;
 mod upstream;
 mod util;
 
@@ -15,6 +16,7 @@ const HELP: &str = "plugcode - merge MCP servers into endpoints
 
 USAGE
   plugcode [serve] [-c FILE]     Start the gateway.
+  plugcode ui [-c FILE]          Start the gateway and open the configuration page in the browser.
   plugcode init [-c FILE]        Write a first configuration file with a new token.
   plugcode token                 Make a new token for an endpoint.
   plugcode check [-c FILE]       Connect to each server and show what each endpoint sees.
@@ -26,6 +28,8 @@ OPTIONS
                       ~/.config/plugcode/plugcode.toml.
   -v                  Show debug messages and the stderr of local servers.
   -q                  Show errors only.
+  --port N            For `ui`: the port of the configuration page. Default: 8809.
+  --no-open           For `ui`: do not open the browser.
 
 The gateway reads the configuration file again when the file changes.
 Each endpoint is at http://<listen>/mcp/<name> and needs its token:
@@ -109,6 +113,7 @@ fn main() {
     match args.first().map(String::as_str).unwrap_or("serve") {
         "serve" => serve(cfg_path),
         "init" => init(cfg_path),
+        "ui" => ui_command(cfg_path, &args[1..]),
         "token" => {
             let t = util::new_token();
             println!("Token (give it to the client; it is not shown again):\n  {t}\n\nLine for the endpoint in the configuration file:\n  token_sha256 = \"{}\"", util::hex(&util::sha256(t.as_bytes())));
@@ -151,7 +156,7 @@ fn init(path: PathBuf) {
 
 /// Stop all local servers, and do not return while one of their processes is there:
 /// ask (SIGTERM), wait up to 2 s, then end what remains (SIGKILL).
-async fn stop_all(app: &App) {
+pub(crate) async fn stop_all(app: &App) {
     let state = app.state();
     let groups: Vec<u32> = state.servers.values().filter_map(|s| s.group()).collect();
     for s in state.servers.values() {
@@ -196,10 +201,94 @@ fn check(path: PathBuf) {
 fn serve(path: PathBuf) {
     let cfg = Config::load(&path).unwrap_or_else(|e| die(e));
     let listen = cfg.listen;
-    let workers = cfg.workers;
     let rt = runtime();
     rt.block_on(async move {
         let listener = tokio::net::TcpListener::bind(listen).await.unwrap_or_else(|e| die(format!("cannot listen on {listen}: {e}")));
+        gateway(path, cfg, listener).await;
+    });
+    rt.shutdown_timeout(Duration::from_millis(200));
+}
+
+/// Wait for ctrl-c or SIGTERM.
+async fn until_stopped() {
+    let mut term = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate()).expect("signal");
+    tokio::select! {
+        _ = tokio::signal::ctrl_c() => {}
+        _ = term.recv() => {}
+    }
+}
+
+/// `plugcode ui`: the configuration page, and the gateway too when it does not run already.
+fn ui_command(path: PathBuf, args: &[String]) {
+    let mut port: u16 = 8809;
+    let mut open = true;
+    let mut i = 0;
+    while i < args.len() {
+        match args[i].as_str() {
+            "--port" => {
+                port = args.get(i + 1).and_then(|p| p.parse().ok()).unwrap_or_else(|| die("--port needs a number"));
+                i += 1;
+            }
+            "--no-open" => open = false,
+            other => die(format!("ui: \"{other}\" is not an option")),
+        }
+        i += 1;
+    }
+    if !path.exists() {
+        if let Some(d) = path.parent().filter(|d| !d.as_os_str().is_empty()) {
+            std::fs::create_dir_all(d).unwrap_or_else(|e| die(format!("cannot make {}: {e}", d.display())));
+        }
+        std::fs::write(&path, "listen = \"127.0.0.1:8808\"\n").unwrap_or_else(|e| die(format!("cannot write {}: {e}", path.display())));
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let _ = std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600));
+        }
+        log!("made a new configuration file: {}", path.display());
+    }
+    let rt = runtime();
+    rt.block_on(async move {
+        let mut bound = None;
+        for p in port..port.saturating_add(20) {
+            if let Ok(l) = tokio::net::TcpListener::bind(("127.0.0.1", p)).await {
+                bound = Some((l, p));
+                break;
+            }
+        }
+        let Some((listener, port)) = bound else { die(format!("cannot listen on 127.0.0.1:{port}")) };
+        let key = util::new_token();
+        let page = ui::Ui { cfg_path: path.clone(), key_hash: util::sha256(key.as_bytes()) };
+        tokio::spawn(ui::serve(std::sync::Arc::new(page), listener));
+        // The key is after the "#", so the browser does not send it in a request line.
+        let url = format!("http://127.0.0.1:{port}/#{key}");
+        println!("Configuration page (the key in the address is for this run only):\n  {url}\n\nStop with ctrl-c.");
+        if open {
+            let program = if cfg!(target_os = "macos") { "open" } else { "xdg-open" };
+            let _ = std::process::Command::new(program).arg(&url).stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null()).spawn();
+        }
+        // Start the gateway too, when the file is correct and no gateway uses the address.
+        match Config::load(&path) {
+            Ok(cfg) => match tokio::net::TcpListener::bind(cfg.listen).await {
+                Ok(l) => gateway(path, cfg, l).await,
+                Err(_) => {
+                    log!("{} is in use: a gateway runs already, and it reads the changes of the file", cfg.listen);
+                    until_stopped().await;
+                }
+            },
+            Err(e) => {
+                log!("the gateway is not started: {e}");
+                until_stopped().await;
+            }
+        }
+    });
+    rt.shutdown_timeout(Duration::from_millis(200));
+}
+
+/// Run the gateway until ctrl-c or SIGTERM.
+async fn gateway(path: PathBuf, cfg: Config, listener: tokio::net::TcpListener) {
+    let listen = cfg.listen;
+    let workers = cfg.workers;
+    {
         let app = App::new(path.clone(), cfg);
         {
             let s = app.state();
@@ -249,13 +338,10 @@ fn serve(path: PathBuf) {
                 }
             }
         });
-        let mut term = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate()).expect("signal");
         tokio::select! {
             _ = server::serve(app.clone(), listener, workers) => {}
-            _ = tokio::signal::ctrl_c() => {}
-            _ = term.recv() => {}
+            _ = until_stopped() => {}
         }
         stop_all(&app).await;
-    });
-    rt.shutdown_timeout(Duration::from_millis(200));
+    }
 }

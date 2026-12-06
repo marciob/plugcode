@@ -1,0 +1,830 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>plugcode</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 20'%3E%3Cpath d='M3 5h5M3 10h5M3 15h5M12 10h5M8 5c2 0 2 5 4 5M8 15c2 0 2-5 4-5' fill='none' stroke='%2318191b' stroke-width='1.8' stroke-linecap='round'/%3E%3C/svg%3E">
+<style>
+:root{--bg:#f7f7f6;--top:#fff;--surface:#fff;--head:#fafaf9;--chip:#f1f1ef;--hover:#f3f3f1;--rowhover:#fcfcfb;--rowopen:#fafaf9;--ink:#18191b;--ink2:#3d4045;--muted:#62656b;--faint:#9a9da2;--line:#e8e8e5;--line2:#dcdcd8;--line3:#efefec;--ok:#1a7f4b;--okbg:#d9efe3;--bad:#b42318;--badbg:#fdf0ee;--draft:#b8730c;--draftbg:#fdf4e4;--accent:#18191b;--sans:system-ui,-apple-system,"Segoe UI",sans-serif;--mono:ui-monospace,"SF Mono",Menlo,Consolas,monospace}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:14px/1.45 var(--sans);-webkit-font-smoothing:antialiased;font-variant-numeric:tabular-nums}
+button,input,textarea,select{font:inherit;color:inherit}
+a{color:inherit}
+:focus-visible{outline:2px solid var(--accent);outline-offset:2px;border-radius:4px}
+.mono{font-family:var(--mono)}
+.top{height:48px;display:flex;align-items:center;gap:14px;padding:0 24px;border-bottom:1px solid var(--line);background:var(--top)}
+.brand{display:flex;align-items:center;gap:8px;font-weight:600;font-size:14px;letter-spacing:-.01em}
+.path{font:13px var(--mono);color:var(--muted);padding:3px 8px;border-radius:5px;background:var(--chip);max-width:46vw;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.sp{flex:1}
+.status{display:flex;align-items:center;gap:7px;font-size:13px;color:var(--ink2);white-space:nowrap}
+.status i{width:7px;height:7px;border-radius:50%;background:var(--ok);box-shadow:0 0 0 3px var(--okbg)}
+.status.off i{background:var(--faint);box-shadow:0 0 0 3px var(--chip)}
+.status .addr{font:13px var(--mono);color:var(--muted)}
+.wrap{max-width:1180px;margin:0 auto;padding:28px 24px 120px}
+.head{display:flex;align-items:center;gap:10px;margin-bottom:16px}
+h1{font-size:20px;font-weight:600;letter-spacing:-.015em;margin:0}
+.count{color:var(--muted);font-size:13px;margin-left:4px}
+.btn{display:inline-flex;align-items:center;justify-content:center;gap:6px;height:30px;padding:0 11px;border-radius:6px;border:1px solid var(--line2);background:var(--surface);font-size:13px;font-weight:500;cursor:pointer;box-shadow:0 1px 0 rgba(0,0,0,.03);white-space:nowrap}
+.btn:hover{background:var(--hover)}
+.btn:disabled{opacity:.5;cursor:default}
+.btn.primary{background:var(--ink);border-color:var(--ink);color:#fff}
+.btn.primary:hover{background:#2c2e31}
+.btn.danger{background:var(--bad);border-color:var(--bad);color:#fff}
+.btn.ghost{border-color:transparent;background:none;box-shadow:none;color:var(--ink2)}
+.btn.ghost:hover{background:var(--hover)}
+.ico{display:inline-grid;place-items:center;width:24px;height:24px;border:0;border-radius:5px;background:none;color:var(--muted);cursor:pointer;padding:0;flex:none}
+.ico:hover{background:var(--hover);color:var(--ink)}
+.grid{border:1px solid var(--line);border-radius:10px;background:var(--surface);overflow:auto}
+table{border-collapse:separate;border-spacing:0;width:100%}
+th,td{border-bottom:1px solid var(--line);text-align:left;vertical-align:middle}
+tbody tr:last-child td{border-bottom:0}
+thead th{background:var(--head);padding:12px 12px 11px;font-weight:400;vertical-align:bottom}
+.first{position:sticky;left:0;z-index:1;background:inherit}
+thead .first{background:var(--head)}
+.corner{min-width:300px;padding-left:16px!important;color:var(--muted);font-size:13px}
+.corner .arrow{float:right}
+.ep{min-width:128px}
+.epn{display:flex;align-items:center;gap:2px;font-weight:600;font-size:14px;color:var(--ink);margin-left:-1px}
+.epn span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:150px}
+.epu{font:13px var(--mono);color:var(--muted);margin-top:1px;white-space:nowrap}
+.ept{font-size:13px;color:var(--muted);margin-top:2px;white-space:nowrap}
+.ept.bad{color:var(--bad)}
+.new-tag{font-size:13px;font-weight:500;color:var(--draft);background:var(--draftbg);border-radius:4px;padding:0 5px;margin-left:4px}
+th.end,td.end{width:44px;text-align:center}
+td.sc{padding:11px 12px 11px 10px;background:var(--surface)}
+.sline{display:flex;align-items:center;gap:6px;min-width:0}
+.tw{display:inline-grid;place-items:center;width:20px;height:20px;color:var(--muted);border-radius:4px;cursor:pointer;border:0;background:none;padding:0;flex:none}
+.tw:hover{background:var(--hover);color:var(--ink)}
+.kind{display:inline-grid;place-items:center;width:22px;height:22px;border-radius:6px;background:var(--chip);color:var(--ink2);flex:none}
+.sn{font-weight:600;font-size:14px;margin-left:2px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:260px}
+.sm{color:var(--muted);font-size:13px;margin-left:4px;display:inline-flex;align-items:center;gap:4px;white-space:nowrap}
+.err{color:var(--bad)}
+.retry{border:0;background:none;padding:0;color:var(--ink2);text-decoration:underline;cursor:pointer;font-size:13px;margin-left:6px}
+.cmd{font:13px var(--mono);color:var(--muted);margin:3px 0 0 54px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:400px}
+td.c{padding:0 8px;position:relative}
+td.chg::after{content:"";position:absolute;left:8px;right:8px;bottom:-1px;height:2px;background:var(--draft);border-radius:2px}
+tr.srv:hover td{background:var(--rowhover)}
+tr.open td{background:var(--rowopen)}
+tr.tool td{height:34px;background:var(--rowopen);border-bottom-color:var(--line3)}
+td.tc{padding:0 12px 0 64px;position:relative;background:var(--rowopen)}
+td.tc::before{content:"";position:absolute;left:39px;top:0;bottom:0;border-left:1px solid var(--line2)}
+.tn{font:13px var(--mono);color:var(--ink2);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;display:block;max-width:360px}
+.linkbtn{border:0;background:none;padding:0;font-size:13px;color:var(--ink2);text-decoration:underline;text-underline-offset:2px;cursor:pointer}
+.cell{display:inline-flex;align-items:center;gap:8px;border:0;background:none;padding:6px 6px;border-radius:6px;cursor:pointer;min-width:96px;text-align:left}
+.cell:hover{background:var(--hover)}
+.cell.small{min-width:0;padding:5px}
+.box{width:16px;height:16px;border-radius:4px;border:1.5px solid var(--line2);display:inline-grid;place-items:center;background:var(--surface);flex:none;transition:background .12s,border-color .12s}
+.small .box{width:14px;height:14px}
+.box.on,.box.part{background:var(--accent);border-color:var(--accent)}
+.box.on::after{content:"";width:8px;height:4.5px;border-left:1.8px solid #fff;border-bottom:1.8px solid #fff;transform:rotate(-45deg) translate(1px,-1px)}
+.small .box.on::after{width:7px;height:4px}
+.box.part::after{content:"";width:8px;height:1.8px;background:#fff;border-radius:1px}
+.cl{font-size:13px;color:var(--muted);white-space:nowrap}
+.cl.on{color:var(--ink2)}
+.empty{padding:56px 24px;text-align:center}
+.empty h2{font-size:15px;margin:0 0 6px}
+.empty p{color:var(--muted);margin:0 0 16px}
+.notice{display:flex;gap:10px;align-items:flex-start;padding:12px 14px;border:1px solid var(--line);border-radius:8px;background:var(--surface);margin-bottom:14px;font-size:13px}
+.notice.bad{border-color:#f1c7c2;background:var(--badbg)}
+.notice b{font-weight:600}
+.save{position:fixed;left:50%;bottom:20px;transform:translateX(-50%);display:flex;align-items:center;gap:8px;padding:6px 6px 6px 16px;border-radius:10px;background:var(--surface);border:1px solid var(--line2);box-shadow:0 8px 24px rgba(0,0,0,.10),0 1px 2px rgba(0,0,0,.06);font-size:13px;max-width:calc(100vw - 24px);z-index:5}
+.save .dot{width:7px;height:7px;border-radius:50%;background:var(--draft);flex:none}
+.save .msg{white-space:nowrap}
+.save.error{border-color:#f1c7c2;align-items:flex-start;padding:10px 8px 8px 14px}
+.save.error .dot{background:var(--bad);margin-top:6px}
+.save .emsg{white-space:normal;max-width:560px;color:var(--bad)}
+.save .emsg code{font-family:var(--mono);font-size:13px;color:var(--ink)}
+.save .acts{display:flex;gap:4px;margin-left:10px;flex:none}
+.scrim{position:fixed;inset:0;background:rgba(20,21,23,.28);z-index:10}
+.sheet{position:fixed;top:0;right:0;bottom:0;width:min(480px,100vw);background:var(--surface);border-left:1px solid var(--line2);box-shadow:-12px 0 32px rgba(0,0,0,.08);z-index:11;display:flex;flex-direction:column}
+.sheet header{display:flex;align-items:center;gap:8px;padding:14px 16px 14px 20px;border-bottom:1px solid var(--line)}
+.sheet h2{font-size:15px;font-weight:600;margin:0}
+.sheet .body{flex:1;overflow:auto;padding:18px 20px}
+.sheet footer{display:flex;gap:8px;justify-content:flex-end;padding:12px 16px;border-top:1px solid var(--line)}
+.dialog{position:fixed;left:50%;top:18vh;transform:translateX(-50%);width:min(440px,calc(100vw - 24px));background:var(--surface);border:1px solid var(--line2);border-radius:12px;box-shadow:0 20px 50px rgba(0,0,0,.18);z-index:11;padding:20px}
+.dialog h2{font-size:15px;font-weight:600;margin:0 0 8px}
+.dialog p{margin:0 0 12px;color:var(--ink2)}
+.dialog .acts{display:flex;gap:8px;justify-content:flex-end;margin-top:18px}
+.field{margin-bottom:16px}
+.field>label,.flabel{display:block;font-size:13px;font-weight:500;color:var(--ink2);margin-bottom:5px}
+.hint{font-size:13px;color:var(--muted);margin-top:5px}
+.input{width:100%;height:32px;padding:0 10px;border:1px solid var(--line2);border-radius:6px;background:var(--surface);font-size:13px}
+textarea.input{height:auto;min-height:64px;padding:7px 10px;resize:vertical;line-height:1.5}
+.input.mono{font:13px var(--mono)}
+.input:focus{outline:none;border-color:var(--ink);box-shadow:0 0 0 3px rgba(24,25,27,.08)}
+.input.invalid{border-color:var(--bad)}
+.ferr{font-size:13px;color:var(--bad);margin-top:5px}
+.seg{display:inline-flex;border:1px solid var(--line2);border-radius:7px;padding:2px;background:var(--chip)}
+.seg button{border:0;background:none;padding:4px 12px;border-radius:5px;font-size:13px;cursor:pointer;color:var(--ink2);display:inline-flex;align-items:center;gap:6px}
+.seg button[aria-pressed=true]{background:var(--surface);color:var(--ink);box-shadow:0 1px 2px rgba(0,0,0,.08);font-weight:500}
+.probe{border:1px solid var(--line);border-radius:8px;padding:10px 12px;margin-top:4px;font-size:13px}
+.probe.ok{border-color:#bfe0cd}
+.probe.bad{border-color:#f1c7c2;background:var(--badbg);color:var(--bad)}
+.probe ul{margin:6px 0 0;padding:0;list-style:none;max-height:180px;overflow:auto}
+.probe li{font:13px var(--mono);padding:2px 0;color:var(--ink2);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.copyline{display:flex;align-items:center;border:1px solid var(--line2);border-radius:6px;background:var(--head)}
+.copyline code{flex:1;padding:7px 10px;font:13px var(--mono);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.copyline .btn{border:0;border-left:1px solid var(--line2);border-radius:0 6px 6px 0;height:32px;box-shadow:none}
+.tabs{display:flex;gap:2px;border-bottom:1px solid var(--line);margin:20px 0 10px}
+.tabs button{border:0;background:none;padding:7px 10px;font-size:13px;color:var(--muted);cursor:pointer}
+.tabs button[aria-selected=true]{color:var(--ink);font-weight:500;box-shadow:inset 0 -2px 0 var(--ink)}
+pre{margin:0;background:var(--head);border:1px solid var(--line);border-radius:6px;padding:10px 12px;font:13px/1.55 var(--mono);white-space:pre-wrap;word-break:break-all}
+.token{font:13px var(--mono);word-break:break-all;background:var(--draftbg);border:1px solid #efd6a8;border-radius:6px;padding:9px 10px;margin-bottom:8px}
+.menu{position:fixed;z-index:12;background:var(--surface);border:1px solid var(--line2);border-radius:8px;box-shadow:0 10px 30px rgba(0,0,0,.12);padding:4px;min-width:180px}
+.menu button{display:flex;width:100%;align-items:center;gap:8px;border:0;background:none;padding:7px 10px;border-radius:5px;cursor:pointer;font-size:13px;text-align:left}
+.menu button:hover{background:var(--hover)}
+.menu button.danger{color:var(--bad)}
+.menu hr{border:0;border-top:1px solid var(--line);margin:4px}
+.checks{border:1px solid var(--line);border-radius:8px;max-height:220px;overflow:auto}
+.checks label{display:flex;align-items:center;gap:10px;padding:8px 12px;border-bottom:1px solid var(--line3);cursor:pointer}
+.checks label:last-child{border-bottom:0}
+.checks input{width:15px;height:15px;accent-color:var(--ink);margin:0}
+.checks .m{margin-left:auto;font-size:13px;color:var(--muted)}
+.full{min-height:100vh;display:grid;place-items:center;padding:24px}
+.full .box2{max-width:460px}
+.full h1{font-size:17px;margin-bottom:8px}
+.full p{color:var(--ink2);margin:0 0 10px}
+.toast{position:fixed;left:50%;bottom:20px;transform:translateX(-50%);background:var(--ink);color:#fff;padding:8px 14px;border-radius:8px;font-size:13px;z-index:20}
+details summary{cursor:pointer;font-size:13px;font-weight:500;color:var(--ink2);margin:4px 0 12px}
+@media (prefers-reduced-motion:reduce){*{transition:none!important}}
+@media (max-width:760px){.corner{min-width:0;width:150px}td.sc{max-width:160px}.cmd{display:none}.sm,.retry{display:none}.sn.down{color:var(--bad)}.save.error{left:12px;right:12px;transform:none;max-width:none}.save .emsg{max-width:none}.ep{min-width:96px}.top{padding:0 14px;gap:10px}.path{display:none}.wrap{padding:20px 12px 120px}.head .count{display:none}.corner{min-width:210px}.cmd{max-width:170px;margin-left:30px}.kind{display:none}.epu{display:none}th.end,td.end{display:none}td.tc{padding-left:40px}td.tc::before{left:20px}.tn{max-width:150px}.sn{max-width:130px}.cell{min-width:0}.cl{display:none}.save{bottom:12px}.status .addr{display:none}}
+</style>
+</head>
+<body>
+<div id="app"></div>
+<script>
+"use strict";
+// ───────────── icons ─────────────
+const I = {
+  logo:'<svg viewBox="0 0 20 20" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><path d="M3 5h5M3 10h5M3 15h5M12 10h5"/><path d="M8 5c2 0 2 5 4 5M8 15c2 0 2-5 4-5"/></svg>',
+  local:'<svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="1.5" y="2.5" width="13" height="11" rx="2"/><path d="M4.5 6.5 6.5 8l-2 1.5M8 10h3"/></svg>',
+  remote:'<svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.4" aria-hidden="true"><circle cx="8" cy="8" r="6.25"/><path d="M1.75 8h12.5M8 1.75c1.8 1.8 2.6 3.9 2.6 6.25S9.8 12.45 8 14.25C6.2 12.45 5.4 10.35 5.4 8S6.2 3.55 8 1.75Z"/></svg>',
+  copy:'<svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.4" aria-hidden="true"><rect x="5.5" y="5.5" width="8" height="8" rx="1.5"/><path d="M10.5 5.5v-2a1 1 0 0 0-1-1h-6a1 1 0 0 0-1 1v6a1 1 0 0 0 1 1h2"/></svg>',
+  plus:'<svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><path d="M8 3v10M3 8h10"/></svg>',
+  chev:'<svg viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 4 4 4-4 4"/></svg>',
+  chevd:'<svg viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m4 6 4 4 4-4"/></svg>',
+  more:'<svg viewBox="0 0 16 16" width="14" height="14" fill="currentColor" aria-hidden="true"><circle cx="3.5" cy="8" r="1.2"/><circle cx="8" cy="8" r="1.2"/><circle cx="12.5" cy="8" r="1.2"/></svg>',
+  warn:'<svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" aria-hidden="true"><circle cx="8" cy="8" r="6.25"/><path d="M8 4.8v3.6M8 11h.01"/></svg>',
+  x:'<svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8"/></svg>',
+};
+
+// ───────────── helpers ─────────────
+const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const clone = v => JSON.parse(JSON.stringify(v));
+const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+const NAME_RE = /^[A-Za-z0-9_-]+$/;
+const nameOk = (n, max) => !!n && n.length <= max && NAME_RE.test(n) && !n.includes("__");
+function glob(p, s) { // the same rule as the gateway: "*" matches any text
+  let pi = 0, si = 0, star = -1, mark = 0;
+  while (si < s.length) {
+    if (pi < p.length && p[pi] === "*") { star = pi++; mark = si; }
+    else if (pi < p.length && p[pi] === s[si]) { pi++; si++; }
+    else if (star >= 0) { pi = star + 1; si = ++mark; }
+    else return false;
+  }
+  while (pi < p.length && p[pi] === "*") pi++;
+  return pi === p.length;
+}
+function splitArgs(line) { // a shell-like split: spaces, '…', "…" and \
+  const out = []; let cur = "", has = false, q = null;
+  for (let i = 0; i < line.length; i++) {
+    const c = line[i];
+    if (q === "'") { if (c === "'") q = null; else cur += c; continue; }
+    if (q === '"') { if (c === '"') q = null; else if (c === "\\" && i + 1 < line.length) cur += line[++i]; else cur += c; continue; }
+    if (c === "'" || c === '"') { q = c; has = true; continue; }
+    if (c === "\\" && i + 1 < line.length) { cur += line[++i]; has = true; continue; }
+    if (/\s/.test(c)) { if (has || cur) { out.push(cur); cur = ""; has = false; } continue; }
+    cur += c; has = true;
+  }
+  if (q) return null;
+  if (has || cur) out.push(cur);
+  return out;
+}
+const joinArgs = a => (a || []).map(x => /^[A-Za-z0-9_@%+=:,./~${}-]+$/.test(x) ? x : "'" + x.replace(/'/g, "'\\''") + "'").join(" ");
+const linesToMap = (text, sep) => { const m = {}; for (const raw of text.split("\n")) { const l = raw.trim(); if (!l) continue; const i = l.indexOf(sep); if (i < 1) return null; m[l.slice(0, i).trim()] = l.slice(i + 1).trim(); } return m; };
+const mapToLines = (m, sep) => Object.entries(m || {}).map(([k, v]) => k + sep + v).join("\n");
+const plural = (n, w) => n + " " + w + (n === 1 ? "" : "s");
+
+// ───────────── state ─────────────
+const S = {
+  key: null, demo: null, loaded: false, fatal: null,
+  file: null,          // {path, version, listen, running, problem}
+  orig: null,          // the configuration as it is on disk
+  draft: null,         // the configuration with the changes of this page
+  tools: {},           // server name → {status, tools:[{name,description}], error, def}
+  open: new Set(), all: new Set(),
+  newTokens: {},       // endpoint → token made on this page, not saved yet
+  shownTokens: null,   // after a save: [{endpoint, token}]
+  saving: false, saveError: null, diskChanged: false,
+  sheet: null, dialog: null, menu: null, toast: null,
+};
+const cfgServers = c => c.servers || {};
+const cfgEndpoints = c => c.endpoints || {};
+
+// ───────────── API ─────────────
+async function api(method, path, body) {
+  const r = await fetch(path, { method, headers: { "Authorization": "Bearer " + S.key, "Content-Type": "application/json" }, body: body === undefined ? undefined : JSON.stringify(body) });
+  let data = null; try { data = await r.json(); } catch {}
+  if (r.status === 401) { S.fatal = "key"; render(); throw new Error("key"); }
+  if (!r.ok) throw new Error((data && data.error) || ("HTTP " + r.status));
+  return data;
+}
+async function loadState(first) {
+  let st;
+  try { st = await api("GET", "/api/state"); }
+  catch (e) { if (e.message !== "key") { S.fatal = first ? "down" : S.fatal; if (!first) S.file && (S.file.running = false); render(); } return; }
+  S.fatal = null;
+  const conf = st.config || {};
+  const dirty = S.draft && !same(S.draft, S.orig);
+  S.file = { path: st.path, version: st.version, listen: st.listen, running: st.running, problem: st.problem };
+  if (!S.orig || !dirty) {
+    S.orig = clone(conf); S.draft = clone(conf); S.diskChanged = false;
+  } else if (!same(conf, S.orig)) {
+    S.diskChanged = true;
+  }
+  S.loaded = true;
+  for (const name of Object.keys(cfgServers(S.draft))) probe(name);
+  render();
+}
+async function probe(name, force) {
+  const def = cfgServers(S.draft)[name];
+  if (!def) return;
+  const t = S.tools[name];
+  // Ask again only when the definition changed, or when the person asks: a local server
+  // that fails would otherwise start again at each refresh of the page.
+  if (!force && t && same(t.def, def)) return;
+  S.tools[name] = { status: "loading", def: clone(def), tools: t && t.tools };
+  render();
+  if (S.demo) return;
+  try {
+    const r = await api("POST", "/api/probe", { name, server: def });
+    if (!same(cfgServers(S.draft)[name], def)) return;
+    S.tools[name] = { status: "ok", def: clone(def), tools: r.tools };
+  } catch (e) {
+    if (e.message === "key") return;
+    S.tools[name] = { status: "error", def: clone(def), error: e.message };
+  }
+  render();
+}
+
+// ───────────── what an endpoint permits ─────────────
+function allows(ep, s, t) {
+  if (!(ep.servers || []).includes(s)) return false;
+  const full = s + "__" + t;
+  if (ep.tools && !ep.tools.some(p => glob(p, full))) return false;
+  if ((ep.deny || []).some(p => glob(p, full))) return false;
+  return true;
+}
+function toolsOf(s) { const t = S.tools[s]; return t && t.status === "ok" ? t.tools : null; }
+// {kind: off|all|part|unknown|filtered, n, total}
+function cellOf(ep, s) {
+  if (!ep || !(ep.servers || []).includes(s)) return { kind: "off" };
+  const tools = toolsOf(s);
+  // Without the tool list, say only whether a filter can touch this server.
+  const filtered = (ep.tools && !ep.tools.some(p => p === s + "__*" || p === "*")) || (ep.deny || []).some(p => p.startsWith(s + "__") || !p.includes("__"));
+  if (!tools) return { kind: filtered ? "filtered" : "unknown" };
+  const n = tools.filter(t => allows(ep, s, t.name)).length;
+  if (n === tools.length) return { kind: "all", n, total: n };
+  return { kind: "part", n, total: tools.length };
+}
+function epTotal(ep) {
+  let n = 0, unknown = false;
+  for (const s of ep.servers || []) {
+    const tools = toolsOf(s);
+    if (!tools) { unknown = true; continue; }
+    n += tools.filter(t => allows(ep, s, t.name)).length;
+  }
+  return { n, unknown };
+}
+
+// ───────────── edits (on the draft) ─────────────
+function keepOpenDefaults(ep) {
+  // The gateway shows prompts and resources by default only when an endpoint has no
+  // tool filter. Keep what the endpoint showed when the page adds a filter.
+  if (!ep.tools && !(ep.deny && ep.deny.length)) {
+    if (ep.resources === undefined) ep.resources = true;
+    if (ep.prompts === undefined) ep.prompts = true;
+  }
+}
+function stripServer(list, s) { return (list || []).filter(p => !p.startsWith(s + "__")); }
+function normalize(ep) {
+  if (ep.tools && (ep.servers || []).every(s => ep.tools.includes(s + "__*")) && ep.tools.every(p => (ep.servers || []).some(s => p === s + "__*"))) delete ep.tools;
+  if (ep.tools) ep.tools = ep.tools.filter(p => { const s = p.split("__")[0]; return !p.includes("__") || (ep.servers || []).includes(s); });
+  if (ep.deny) { ep.deny = ep.deny.filter(p => { const s = p.split("__")[0]; return !p.includes("__") || (ep.servers || []).includes(s); }); if (!ep.deny.length) delete ep.deny; }
+}
+function setServer(epName, s, on) {
+  const ep = cfgEndpoints(S.draft)[epName];
+  ep.servers = ep.servers || [];
+  if (on) {
+    if (!ep.servers.includes(s)) ep.servers.push(s);
+    if (ep.tools) { ep.tools = stripServer(ep.tools, s); ep.tools.push(s + "__*"); }
+    if (ep.deny) ep.deny = stripServer(ep.deny, s);
+  } else {
+    ep.servers = ep.servers.filter(x => x !== s);
+    if (ep.tools) ep.tools = stripServer(ep.tools, s);
+    if (ep.deny) ep.deny = stripServer(ep.deny, s);
+  }
+  normalize(ep);
+}
+function setTools(epName, s, keep) { // keep: Set of tool names of s
+  const ep = cfgEndpoints(S.draft)[epName];
+  const tools = toolsOf(s); if (!tools) return;
+  if (keep.size === 0) return setServer(epName, s, false);
+  if (keep.size === tools.length) return setServer(epName, s, true);
+  keepOpenDefaults(ep);
+  ep.servers = ep.servers || [];
+  if (!ep.servers.includes(s)) ep.servers.push(s);
+  if (!ep.tools) ep.tools = ep.servers.filter(x => x !== s).map(x => x + "__*");
+  ep.tools = stripServer(ep.tools, s);
+  for (const t of tools) if (keep.has(t.name)) ep.tools.push(s + "__" + t.name);
+  ep.deny = stripServer(ep.deny, s);
+  for (const t of tools) if (!keep.has(t.name) && ep.tools.some(p => glob(p, s + "__" + t.name))) ep.deny.push(s + "__" + t.name);
+  normalize(ep);
+}
+function toggleCell(epName, s) {
+  const ep = cfgEndpoints(S.draft)[epName];
+  const c = cellOf(ep, s);
+  if (c.kind === "off") setServer(epName, s, true);
+  else if (c.kind === "part" || c.kind === "filtered") setServer(epName, s, true);
+  else setServer(epName, s, false);
+  render();
+}
+function toggleTool(epName, s, t) {
+  const ep = cfgEndpoints(S.draft)[epName];
+  const tools = toolsOf(s); if (!tools) return;
+  const keep = new Set(tools.filter(x => allows(ep, s, x.name)).map(x => x.name));
+  keep.has(t) ? keep.delete(t) : keep.add(t);
+  setTools(epName, s, keep);
+  render();
+}
+function renameServer(from, to) {
+  const servers = cfgServers(S.draft);
+  const out = {};
+  for (const [k, v] of Object.entries(servers)) out[k === from ? to : k] = v;
+  S.draft.servers = out;
+  for (const ep of Object.values(cfgEndpoints(S.draft))) {
+    ep.servers = (ep.servers || []).map(x => x === from ? to : x);
+    const re = p => p.startsWith(from + "__") ? to + p.slice(from.length) : p;
+    if (ep.tools) ep.tools = ep.tools.map(re);
+    if (ep.deny) ep.deny = ep.deny.map(re);
+  }
+  if (S.tools[from]) { S.tools[to] = S.tools[from]; delete S.tools[from]; }
+}
+function deleteServer(name) {
+  delete S.draft.servers[name];
+  for (const [n] of Object.entries(cfgEndpoints(S.draft))) setServer(n, name, false);
+  delete S.tools[name];
+}
+async function newToken(epName) {
+  let t;
+  if (S.demo) t = { token: "pc_demo" + Math.random().toString(36).slice(2).padEnd(38, "x"), sha256: "0".repeat(64) };
+  else t = await api("POST", "/api/token");
+  const ep = cfgEndpoints(S.draft)[epName];
+  delete ep.token; delete ep.auth; delete ep.url_token;
+  ep.token_sha256 = t.sha256;
+  S.newTokens[epName] = t.token;
+}
+
+// ───────────── changes ─────────────
+function changedItems() {
+  const out = [];
+  const o = S.orig || {}, d = S.draft || {};
+  for (const k of new Set([...Object.keys(o), ...Object.keys(d)])) if (k !== "servers" && k !== "endpoints" && !same(o[k], d[k])) out.push(k);
+  for (const g of ["servers", "endpoints"]) {
+    const a = o[g] || {}, b = d[g] || {};
+    for (const k of new Set([...Object.keys(a), ...Object.keys(b)])) if (!same(a[k], b[k])) out.push(g + "." + k);
+  }
+  return out;
+}
+function cellChanged(epName, s) {
+  const a = cfgEndpoints(S.orig)[epName], b = cfgEndpoints(S.draft)[epName];
+  if (!a) return false;
+  return !same(cellOf(a, s), cellOf(b, s));
+}
+async function save() {
+  S.saving = true; S.saveError = null; render();
+  try {
+    if (!S.demo) await api("PUT", "/api/config", S.draft);
+    const shown = Object.entries(S.newTokens).filter(([e]) => cfgEndpoints(S.draft)[e]).map(([endpoint, token]) => ({ endpoint, token }));
+    S.newTokens = {};
+    S.orig = clone(S.draft); S.diskChanged = false;
+    if (shown.length) S.shownTokens = shown;
+    else flash("Saved. The gateway uses the new configuration in about 2 seconds.");
+    if (!S.demo) loadState();
+  } catch (e) {
+    if (e.message !== "key") S.saveError = e.message;
+  }
+  S.saving = false; render();
+}
+function discard() { S.draft = clone(S.orig); S.newTokens = {}; S.saveError = null; S.diskChanged = false; if (!S.demo) loadState(); render(); }
+function flash(text) { S.toast = text; render(); clearTimeout(flash.t); flash.t = setTimeout(() => { S.toast = null; render(); }, 3500); }
+
+// ───────────── views ─────────────
+function cellButton(epName, s, ep) {
+  const c = cellOf(ep, s);
+  const box = { off: "box", all: "box on", unknown: "box on", part: "box part", filtered: "box part" }[c.kind];
+  const label = { off: "—", all: "All", unknown: "On", part: c.n + " of " + c.total, filtered: "Filtered" }[c.kind];
+  const aria = { off: "false", all: "true", unknown: "true", part: "mixed", filtered: "mixed" }[c.kind];
+  const say = `${s} in ${epName}: ${c.kind === "off" ? "off" : label}`;
+  return `<button class="cell" role="checkbox" aria-checked="${aria}" aria-label="${esc(say)}" data-act="cell" data-ep="${esc(epName)}" data-s="${esc(s)}"><span class="${box}"></span><span class="cl${c.kind === "off" ? "" : " on"}">${esc(label)}</span></button>`;
+}
+function serverMeta(name) {
+  const t = S.tools[name];
+  if (!t || t.status === "loading") return `<span class="sm">asking…</span>`;
+  if (t.status === "error") return `<span class="sm err" title="${esc(t.error)}">${I.warn}<span>${esc(shortErr(t.error))}</span></span><button class="retry" data-act="retry" data-s="${esc(name)}">Try again</button>`;
+  return `<span class="sm">${plural(t.tools.length, "tool")}</span>`;
+}
+function shortErr(e) { e = String(e || "does not answer"); return e.length > 60 ? e.slice(0, 58) + "…" : e; }
+function viewGrid() {
+  const servers = Object.keys(cfgServers(S.draft));
+  const eps = Object.keys(cfgEndpoints(S.draft));
+  if (!servers.length) return `<div class="grid"><div class="empty"><h2>No servers yet</h2><p>Add the first one: a command that runs on this computer, or the URL of a remote server.</p><button class="btn primary" data-act="add-server">${I.plus}Add a server</button></div></div>`;
+  let h = `<div class="grid"><table><thead><tr><th class="corner first"><span>Server</span><span class="arrow">Endpoint →</span></th>`;
+  for (const e of eps) {
+    const ep = cfgEndpoints(S.draft)[e];
+    const tot = epTotal(ep);
+    const isNew = !cfgEndpoints(S.orig)[e];
+    const none = !(ep.servers || []).length;
+    h += `<th class="ep"><div class="epn"><span>${esc(e)}</span>${isNew ? '<span class="new-tag">new</span>' : ""}<button class="ico" data-act="ep-menu" data-ep="${esc(e)}" aria-label="Actions for the endpoint ${esc(e)}">${I.more}</button></div><div class="epu">/mcp/${esc(e)}</div><div class="ept${none ? " bad" : ""}">${none ? "Choose a server" : tot.n + (tot.unknown ? "+" : "") + " tools"}</div></th>`;
+  }
+  if (!eps.length) h += `<th class="ep"><button class="btn" data-act="add-endpoint">${I.plus}Endpoint</button></th>`;
+  h += `<th class="end"></th></tr></thead><tbody>`;
+  for (const s of servers) {
+    const def = cfgServers(S.draft)[s];
+    const local = !!def.command;
+    const opened = S.open.has(s);
+    const tools = toolsOf(s);
+    const isNew = !cfgServers(S.orig)[s];
+    h += `<tr class="srv${opened ? " open" : ""}"><td class="sc first"><div class="sline"><button class="tw" data-act="expand" data-s="${esc(s)}" aria-expanded="${opened}" aria-label="${opened ? "Hide" : "Show"} the tools of ${esc(s)}">${opened ? I.chevd : I.chev}</button><span class="kind" title="${local ? "Local command" : "Remote server"}">${local ? I.local : I.remote}</span><span class="sn${S.tools[s] && S.tools[s].status === "error" ? " down" : ""}">${esc(s)}</span>${isNew ? '<span class="new-tag">new</span>' : ""}${serverMeta(s)}</div><div class="cmd">${esc(local ? joinArgs(def.command) : def.url)}</div></td>`;
+    for (const e of eps) h += `<td class="c${cellChanged(e, s) ? " chg" : ""}">${cellButton(e, s, cfgEndpoints(S.draft)[e])}</td>`;
+    if (!eps.length) h += `<td></td>`;
+    h += `<td class="end"><button class="ico" data-act="srv-menu" data-s="${esc(s)}" aria-label="Actions for the server ${esc(s)}">${I.more}</button></td></tr>`;
+    if (opened) {
+      if (!tools) {
+        const t = S.tools[s];
+        h += `<tr class="tool"><td class="tc first"><span class="tn" style="font-family:var(--sans);color:var(--muted)">${t && t.status === "error" ? "The tools are not known while the server does not answer." : "Asking the server for its tools…"}</span></td><td colspan="${eps.length + 1}"></td></tr>`;
+      } else if (!tools.length) {
+        h += `<tr class="tool"><td class="tc first"><span class="tn" style="font-family:var(--sans);color:var(--muted)">This server has no tools.</span></td><td colspan="${eps.length + 1}"></td></tr>`;
+      } else {
+        const limit = S.all.has(s) ? tools.length : 8;
+        for (const t of tools.slice(0, limit)) {
+          h += `<tr class="tool"><td class="tc first"><span class="tn" title="${esc(t.description)}">${esc(t.name)}</span></td>`;
+          for (const e of eps) {
+            const on = allows(cfgEndpoints(S.draft)[e], s, t.name);
+            h += `<td class="c"><button class="cell small" role="checkbox" aria-checked="${on}" aria-label="${esc(t.name)} in ${esc(e)}" data-act="tool" data-ep="${esc(e)}" data-s="${esc(s)}" data-t="${esc(t.name)}"><span class="box${on ? " on" : ""}"></span></button></td>`;
+          }
+          h += `<td class="end"></td></tr>`;
+        }
+        if (tools.length > 8) h += `<tr class="tool"><td class="tc first"><button class="linkbtn" data-act="all" data-s="${esc(s)}">${S.all.has(s) ? "Show fewer" : "Show all " + tools.length + " tools"}</button></td><td colspan="${eps.length + 1}"></td></tr>`;
+      }
+    }
+  }
+  return h + `</tbody></table></div>`;
+}
+function viewSaveBar() {
+  const n = changedItems().length;
+  if (S.saveError) return `<div class="save error" role="alert"><span class="dot"></span><div class="emsg"><b>Not saved.</b> ${esc(S.saveError)}</div><div class="acts"><button class="btn ghost" data-act="dismiss-error">Close</button></div></div>`;
+  if (!n && !S.diskChanged) return S.toast ? `<div class="toast" role="status">${esc(S.toast)}</div>` : "";
+  const msg = S.diskChanged ? "The file changed on disk. Save replaces it with this page." : plural(n, "unsaved change");
+  return `<div class="save" role="region" aria-label="Unsaved changes"><span class="dot"></span><span class="msg">${esc(msg)}</span><div class="acts"><button class="btn ghost" data-act="discard">Discard</button><button class="btn primary" data-act="save"${S.saving ? " disabled" : ""}>${S.saving ? "Saving…" : "Save"}</button></div></div>`;
+}
+function viewTop() {
+  const f = S.file || {};
+  const run = f.running;
+  return `<div class="top"><span class="brand">${I.logo}plugcode</span><span class="path" title="${esc(f.path)}">${esc(f.path || "")}</span><span class="sp"></span><span class="status${run ? "" : " off"}"><i></i>${run ? "Gateway running" : "Gateway not running"}<span class="addr">${esc(f.listen || "")}</span></span></div>`;
+}
+function viewMain() {
+  if (S.fatal === "key") return `<div class="full"><div class="box2"><h1>This page needs the key of the current run</h1><p>Run <code class="mono">plugcode ui</code> in a terminal and open the address that it prints. The key changes each time the command starts.</p></div></div>`;
+  if (S.fatal === "down") return `<div class="full"><div class="box2"><h1>The configuration page is not running</h1><p>Run <code class="mono">plugcode ui</code> in a terminal and open the address that it prints.</p></div></div>`;
+  if (!S.loaded) return viewTop() + `<div class="wrap"><div class="head"><h1>Configuration</h1></div><div class="grid"><div class="empty"><p>Reading the configuration…</p></div></div></div>`;
+  if (S.file.problem && same(S.draft, S.orig) && !Object.keys(cfgServers(S.orig)).length && !Object.keys(cfgEndpoints(S.orig)).length && !S.orig.listen) {
+    // nothing to show
+  }
+  const ns = Object.keys(cfgServers(S.draft)).length, ne = Object.keys(cfgEndpoints(S.draft)).length;
+  let h = viewTop() + `<div class="wrap">`;
+  if (!S.file.running) h += `<div class="notice">${I.warn}<div><b>The gateway is not running.</b> Your changes are saved to the file. Start the gateway with <code class="mono">plugcode</code>, and it reads them.</div></div>`;
+  if (S.file.problem && same(S.draft, S.orig)) h += `<div class="notice bad">${I.warn}<div><b>The file on disk has an error, and the gateway does not use it.</b> ${esc(S.file.problem)}</div></div>`;
+  h += `<div class="head"><h1>Configuration</h1><span class="count">${plural(ns, "server")} · ${plural(ne, "endpoint")}</span><span class="sp"></span><button class="btn" data-act="add-server">${I.plus}Server</button><button class="btn" data-act="add-endpoint"${ns ? "" : " disabled"}>${I.plus}Endpoint</button></div>`;
+  h += viewGrid();
+  if (ns && !ne) h += `<div class="notice" style="margin-top:14px"><div><b>No endpoints yet.</b> An endpoint is the address that you give to an AI client. It sees only the servers that you check for it.</div><span class="sp"></span><button class="btn primary" data-act="add-endpoint">${I.plus}Add an endpoint</button></div>`;
+  h += `</div>` + viewSaveBar();
+  return h;
+}
+
+// ── sheets and dialogs
+function viewServerSheet() {
+  const f = S.sheet;
+  const t = f.probe;
+  return `<div class="scrim" data-act="close"></div><aside class="sheet" role="dialog" aria-modal="true" aria-label="${f.orig ? "Edit the server " + esc(f.orig) : "Add a server"}">
+<header><h2>${f.orig ? "Edit " + esc(f.orig) : "Add a server"}</h2><span class="sp"></span><button class="ico" data-act="close" aria-label="Close">${I.x}</button></header>
+<div class="body">
+<div class="field"><label for="f-name">Name</label><input id="f-name" class="input${f.errs.name ? " invalid" : ""}" data-f="name" value="${esc(f.name)}" placeholder="files" autocomplete="off" spellcheck="false">${f.errs.name ? `<div class="ferr">${esc(f.errs.name)}</div>` : `<div class="hint">Tool names in an endpoint start with it: ${esc(f.name || "name")}__tool.</div>`}</div>
+<div class="field"><span class="flabel">Type</span><div class="seg"><button data-act="kind" data-k="local" aria-pressed="${f.kind === "local"}">${I.local}Local command</button><button data-act="kind" data-k="remote" aria-pressed="${f.kind === "remote"}">${I.remote}Remote URL</button></div></div>
+${f.kind === "local" ? `
+<div class="field"><label for="f-cmd">Command</label><input id="f-cmd" class="input mono${f.errs.cmd ? " invalid" : ""}" data-f="cmd" value="${esc(f.cmd)}" placeholder="npx -y @modelcontextprotocol/server-filesystem ~/Documents" spellcheck="false">${f.errs.cmd ? `<div class="ferr">${esc(f.errs.cmd)}</div>` : `<div class="hint">The gateway starts it on the first call. Write \${NAME} to use an environment variable.</div>`}</div>
+<div class="field"><label for="f-env">Environment variables</label><textarea id="f-env" class="input mono${f.errs.env ? " invalid" : ""}" data-f="env" placeholder="API_KEY=\${MY_API_KEY}" spellcheck="false">${esc(f.env)}</textarea>${f.errs.env ? `<div class="ferr">${esc(f.errs.env)}</div>` : `<div class="hint">One NAME=value on each line. The server gets only these, PATH and HOME.</div>`}</div>` : `
+<div class="field"><label for="f-url">URL</label><input id="f-url" class="input mono${f.errs.url ? " invalid" : ""}" data-f="url" value="${esc(f.url)}" placeholder="https://example.com/mcp" spellcheck="false">${f.errs.url ? `<div class="ferr">${esc(f.errs.url)}</div>` : ""}</div>
+<div class="field"><label for="f-headers">Headers</label><textarea id="f-headers" class="input mono${f.errs.headers ? " invalid" : ""}" data-f="headers" placeholder="Authorization: Bearer \${NOTES_TOKEN}" spellcheck="false">${esc(f.headers)}</textarea>${f.errs.headers ? `<div class="ferr">${esc(f.errs.headers)}</div>` : `<div class="hint">One Name: value on each line.</div>`}</div>`}
+<div class="field"><button class="btn" data-act="test"${t && t.status === "loading" ? " disabled" : ""}>${t && t.status === "loading" ? "Connecting…" : "Test the connection"}</button>
+${t && t.status === "ok" ? `<div class="probe ok"><b>Connected.</b> ${plural(t.tools.length, "tool")}${t.prompts ? ", " + plural(t.prompts, "prompt") : ""}${t.resources ? ", " + plural(t.resources, "resource") : ""}.<ul>${t.tools.map(x => `<li title="${esc(x.description)}">${esc(x.name)}</li>`).join("")}</ul></div>` : ""}
+${t && t.status === "error" ? `<div class="probe bad">${esc(t.error)}</div>` : ""}</div>
+</div>
+<footer><button class="btn ghost" data-act="close">Cancel</button><button class="btn primary" data-act="server-done">${f.orig ? "Apply" : "Add"}</button></footer></aside>`;
+}
+function snippets(e, token) {
+  const base = "http://" + ((S.file && S.file.listen) || "127.0.0.1:8808");
+  const url = base + "/mcp/" + e;
+  const tk = token || "<token>";
+  return {
+    url,
+    "Claude Code": `claude mcp add --transport http plugcode-${e} \\\n  ${url} \\\n  --header "Authorization: Bearer ${tk}"`,
+    "Cursor": JSON.stringify({ mcpServers: { ["plugcode-" + e]: { url, headers: { Authorization: "Bearer " + tk } } } }, null, 2),
+    "Other": `URL:    ${url}\nHeader: Authorization: Bearer ${tk}`,
+    "ChatGPT": `ChatGPT and other cloud clients cannot reach 127.0.0.1.\nPut an HTTPS tunnel or a reverse proxy in front of the gateway,\nthen give the client the public address of:\n  ${url}\nand the header:\n  Authorization: Bearer ${tk}`,
+  };
+}
+function viewConnect() {
+  const e = S.sheet.ep;
+  const token = S.newTokens[e];
+  const sn = snippets(e, token);
+  const tabs = ["Claude Code", "Cursor", "ChatGPT", "Other"];
+  const tab = S.sheet.tab || "Claude Code";
+  return `<div class="scrim" data-act="close"></div><aside class="sheet" role="dialog" aria-modal="true" aria-label="Connect a client to ${esc(e)}">
+<header><h2>Connect a client to ${esc(e)}</h2><span class="sp"></span><button class="ico" data-act="close" aria-label="Close">${I.x}</button></header>
+<div class="body">
+<div class="field"><span class="flabel">Address</span><div class="copyline"><code>${esc(sn.url)}</code><button class="btn" data-act="copy" data-text="${esc(sn.url)}">${I.copy}Copy</button></div></div>
+<div class="field"><span class="flabel">Token</span>${token ? `<div class="token">${esc(token)}</div><div class="hint">Not saved yet. It works after you save, and it is not shown again.</div>` : `<div class="hint" style="margin-top:0">The token was shown one time, when it was made. If you do not have it, make a new one: the old one then stops working.</div><button class="btn" style="margin-top:8px" data-act="ask-token" data-ep="${esc(e)}">New token</button>`}</div>
+<div class="tabs" role="tablist">${tabs.map(t => `<button role="tab" aria-selected="${t === tab}" data-act="tab" data-tab="${esc(t)}">${esc(t)}</button>`).join("")}</div>
+<pre>${esc(sn[tab])}</pre>
+<div style="margin-top:8px"><button class="btn" data-act="copy" data-text="${esc(sn[tab])}">${I.copy}Copy</button></div>
+</div></aside>`;
+}
+function viewDialog() {
+  const d = S.dialog;
+  if (d.type === "add-endpoint") {
+    const servers = Object.keys(cfgServers(S.draft));
+    return `<div class="scrim" data-act="close"></div><div class="dialog" role="dialog" aria-modal="true" aria-label="Add an endpoint">
+<h2>Add an endpoint</h2>
+<div class="field"><label for="d-name">Name</label><input id="d-name" class="input${d.err ? " invalid" : ""}" data-d="name" value="${esc(d.name)}" placeholder="claude" autocomplete="off" spellcheck="false">${d.err ? `<div class="ferr">${esc(d.err)}</div>` : `<div class="hint">The address is /mcp/${esc(d.name || "name")}.</div>`}</div>
+<span class="flabel">Servers</span><div class="checks">${servers.map(s => `<label><input type="checkbox" data-d-s="${esc(s)}"${d.servers.has(s) ? " checked" : ""}>${esc(s)}<span class="m">${toolsOf(s) ? plural(toolsOf(s).length, "tool") : ""}</span></label>`).join("")}</div>
+<div class="acts"><button class="btn ghost" data-act="close">Cancel</button><button class="btn primary" data-act="endpoint-done">Add</button></div></div>`;
+  }
+  if (d.type === "delete-server") {
+    const users = Object.entries(cfgEndpoints(S.draft)).filter(([, ep]) => (ep.servers || []).includes(d.s));
+    const left = users.filter(([, ep]) => ep.servers.length === 1).map(([n]) => n);
+    const t = toolsOf(d.s);
+    return `<div class="scrim" data-act="close"></div><div class="dialog" role="alertdialog" aria-modal="true" aria-label="Delete the server ${esc(d.s)}">
+<h2>Delete the server ${esc(d.s)}?</h2>
+<p>${users.length ? `The endpoints ${users.map(([n]) => "<b>" + esc(n) + "</b>").join(", ")} lose ${t ? "its " + plural(t.length, "tool") : "its tools"}.` : "No endpoint uses it."}${left.length ? ` ${left.map(esc).join(", ")} then has no server, and you must add one or delete it before you can save.` : ""}</p>
+<p style="color:var(--muted)">Nothing is written until you save.</p>
+<div class="acts"><button class="btn ghost" data-act="close">Keep</button><button class="btn danger" data-act="delete-server" data-s="${esc(d.s)}">Delete ${esc(d.s)}</button></div></div>`;
+  }
+  if (d.type === "delete-endpoint") {
+    return `<div class="scrim" data-act="close"></div><div class="dialog" role="alertdialog" aria-modal="true" aria-label="Delete the endpoint ${esc(d.ep)}">
+<h2>Delete the endpoint ${esc(d.ep)}?</h2>
+<p>Clients that use <code class="mono">/mcp/${esc(d.ep)}</code> stop working after you save. The servers stay.</p>
+<div class="acts"><button class="btn ghost" data-act="close">Keep</button><button class="btn danger" data-act="delete-endpoint" data-ep="${esc(d.ep)}">Delete ${esc(d.ep)}</button></div></div>`;
+  }
+  if (d.type === "token") {
+    return `<div class="scrim" data-act="close"></div><div class="dialog" role="alertdialog" aria-modal="true" aria-label="Make a new token for ${esc(d.ep)}">
+<h2>Make a new token for ${esc(d.ep)}?</h2>
+<p>When you save, the old token stops working. Each client that uses ${esc(d.ep)} must get the new one.</p>
+<div class="acts"><button class="btn ghost" data-act="close">Cancel</button><button class="btn danger" data-act="make-token" data-ep="${esc(d.ep)}">Make a new token</button></div></div>`;
+  }
+  return "";
+}
+function viewShownTokens() {
+  const list = S.shownTokens;
+  return `<div class="scrim"></div><div class="dialog" role="alertdialog" aria-modal="true" aria-label="New tokens" style="top:12vh">
+<h2>Saved. ${list.length === 1 ? "Copy the token of " + esc(list[0].endpoint) : "Copy the new tokens"}</h2>
+<p>A token is shown only now. The file keeps only its SHA-256.</p>
+${list.map(x => `<div class="flabel">${esc(x.endpoint)}</div><div class="token">${esc(x.token)}</div><div style="display:flex;gap:6px;margin-bottom:14px"><button class="btn" data-act="copy" data-text="${esc(x.token)}">${I.copy}Copy the token</button><button class="btn" data-act="copy" data-text="${esc(snippets(x.endpoint, x.token)["Claude Code"])}">Copy for Claude Code</button></div>`).join("")}
+<div class="acts"><button class="btn primary" data-act="tokens-done">I have copied ${list.length === 1 ? "it" : "them"}</button></div></div>`;
+}
+function viewMenu() {
+  const m = S.menu;
+  let items = "";
+  if (m.ep) items = `<button data-act="connect" data-ep="${esc(m.ep)}">Connect a client</button><button data-act="ask-token" data-ep="${esc(m.ep)}">New token</button><hr><button class="danger" data-act="ask-delete-ep" data-ep="${esc(m.ep)}">Delete endpoint</button>`;
+  else items = `<button data-act="edit-server" data-s="${esc(m.s)}">Edit</button><button data-act="retry" data-s="${esc(m.s)}">Ask for the tools again</button><hr><button class="danger" data-act="ask-delete-srv" data-s="${esc(m.s)}">Delete server</button>`;
+  return `<div class="menu" role="menu" style="left:${m.x}px;top:${m.y}px">${items}</div>`;
+}
+
+// ───────────── render ─────────────
+function render() {
+  const focus = document.activeElement;
+  const fkey = focus && (focus.dataset.f || focus.dataset.d) ? (focus.dataset.f ? "f:" + focus.dataset.f : "d:" + focus.dataset.d) : null;
+  const sel = focus && "selectionStart" in focus ? [focus.selectionStart, focus.selectionEnd] : null;
+  let h = viewMain();
+  if (S.sheet && S.sheet.type === "server") h += viewServerSheet();
+  if (S.sheet && S.sheet.type === "connect") h += viewConnect();
+  if (S.dialog) h += viewDialog();
+  if (S.shownTokens) h += viewShownTokens();
+  if (S.menu) h += viewMenu();
+  document.getElementById("app").innerHTML = h;
+  if (fkey) {
+    const el = document.querySelector(fkey.startsWith("f:") ? `[data-f="${fkey.slice(2)}"]` : `[data-d="${fkey.slice(2)}"]`);
+    if (el) { el.focus(); if (sel) try { el.setSelectionRange(sel[0], sel[1]); } catch {} }
+  }
+}
+
+// ───────────── events ─────────────
+function openServerSheet(name) {
+  const def = name ? cfgServers(S.draft)[name] : null;
+  const t = name ? S.tools[name] : null;
+  S.sheet = { type: "server", orig: name || null, name: name || "", kind: def && def.url ? "remote" : "local",
+    cmd: def && def.command ? joinArgs(def.command) : "", env: mapToLines(def && def.env, "="), url: (def && def.url) || "", headers: mapToLines(def && def.headers, ": "),
+    errs: {}, probe: t && t.status === "ok" ? { status: "ok", tools: t.tools } : null, rest: def ? clone(def) : {} };
+  S.menu = null; render();
+  setTimeout(() => { const el = document.getElementById("f-name"); if (el && !name) el.focus(); }, 0);
+}
+function sheetToDef() {
+  const f = S.sheet; const errs = {};
+  const def = clone(f.rest || {});
+  delete def.command; delete def.env; delete def.url; delete def.headers; delete def.cwd; delete def.inherit_env;
+  if (!nameOk(f.name, 32)) errs.name = "Use 1 to 32 characters: a–z, A–Z, 0–9, - and _, with no __.";
+  else if (f.name !== f.orig && cfgServers(S.draft)[f.name]) errs.name = "A server with this name exists.";
+  if (f.kind === "local") {
+    const a = splitArgs(f.cmd.trim());
+    if (!a) errs.cmd = "A quote is not closed.";
+    else if (!a.length) errs.cmd = "Write the command that starts the server.";
+    else def.command = a;
+    const env = linesToMap(f.env, "=");
+    if (!env) errs.env = "Write each line as NAME=value.";
+    else if (Object.keys(env).length) def.env = env;
+    if (f.rest && f.rest.cwd) def.cwd = f.rest.cwd;
+    if (f.rest && f.rest.inherit_env) def.inherit_env = true;
+  } else {
+    const u = f.url.trim();
+    if (!/^https?:\/\/\S+$/.test(u)) errs.url = "Write a URL that starts with http:// or https://.";
+    else def.url = u;
+    const hd = linesToMap(f.headers, ":");
+    if (!hd) errs.headers = "Write each line as Name: value.";
+    else if (Object.keys(hd).length) def.headers = hd;
+  }
+  f.errs = errs;
+  return Object.keys(errs).length ? null : def;
+}
+async function testServer() {
+  const def = sheetToDef(); render();
+  if (!def) return;
+  const f = S.sheet;
+  f.probe = { status: "loading" }; render();
+  try {
+    if (S.demo) throw new Error("Not available in this preview.");
+    const r = await api("POST", "/api/probe", { name: f.name, server: def });
+    if (S.sheet === f) f.probe = { status: "ok", tools: r.tools, prompts: r.prompts, resources: r.resources, def: clone(def) };
+  } catch (e) { if (S.sheet === f && e.message !== "key") f.probe = { status: "error", error: e.message }; }
+  render();
+}
+function serverDone() {
+  const def = sheetToDef();
+  if (!def) return render();
+  const f = S.sheet;
+  if (f.orig && f.orig !== f.name) renameServer(f.orig, f.name);
+  S.draft.servers = S.draft.servers || {};
+  S.draft.servers[f.name] = def;
+  if (f.probe && f.probe.status === "ok" && same(f.probe.def, def)) S.tools[f.name] = { status: "ok", def: clone(def), tools: f.probe.tools };
+  S.sheet = null;
+  probe(f.name);
+  render();
+}
+async function endpointDone() {
+  const d = S.dialog;
+  if (!nameOk(d.name, 64)) { d.err = "Use 1 to 64 characters: a–z, A–Z, 0–9, - and _, with no __."; return render(); }
+  if (cfgEndpoints(S.draft)[d.name]) { d.err = "An endpoint with this name exists."; return render(); }
+  if (!d.servers.size) { d.err = "Check at least one server."; return render(); }
+  S.draft.endpoints = S.draft.endpoints || {};
+  S.draft.endpoints[d.name] = { servers: Object.keys(cfgServers(S.draft)).filter(s => d.servers.has(s)) };
+  await newToken(d.name);
+  S.dialog = null; render();
+}
+async function copy(text) {
+  try { await navigator.clipboard.writeText(text); flash("Copied."); }
+  catch { flash("Cannot copy here. Select the text and copy it."); }
+}
+
+document.addEventListener("click", async ev => {
+  const el = ev.target.closest("[data-act]");
+  if (S.menu && (!el || !el.closest(".menu")) && !(el && (el.dataset.act === "ep-menu" || el.dataset.act === "srv-menu"))) { S.menu = null; render(); if (!el) return; }
+  if (!el) return;
+  const a = el.dataset.act, d = el.dataset;
+  switch (a) {
+    case "cell": toggleCell(d.ep, d.s); break;
+    case "tool": toggleTool(d.ep, d.s, d.t); break;
+    case "expand": S.open.has(d.s) ? S.open.delete(d.s) : S.open.add(d.s); render(); break;
+    case "all": S.all.has(d.s) ? S.all.delete(d.s) : S.all.add(d.s); render(); break;
+    case "retry": S.menu = null; probe(d.s, true); break;
+    case "save": save(); break;
+    case "discard": discard(); break;
+    case "dismiss-error": S.saveError = null; render(); break;
+    case "add-server": openServerSheet(null); break;
+    case "edit-server": openServerSheet(d.s); break;
+    case "kind": S.sheet.kind = d.k; S.sheet.probe = null; render(); break;
+    case "test": testServer(); break;
+    case "server-done": serverDone(); break;
+    case "add-endpoint": S.dialog = { type: "add-endpoint", name: "", servers: new Set(), err: null }; render(); setTimeout(() => { const i = document.getElementById("d-name"); i && i.focus(); }, 0); break;
+    case "endpoint-done": endpointDone(); break;
+    case "ep-menu": case "srv-menu": {
+      const r = el.getBoundingClientRect();
+      const m = a === "ep-menu" ? { ep: d.ep } : { s: d.s };
+      m.x = Math.min(r.left, innerWidth - 200); m.y = r.bottom + 4;
+      S.menu = (S.menu && (S.menu.ep === m.ep && S.menu.s === m.s)) ? null : m; render(); break;
+    }
+    case "connect": S.menu = null; S.sheet = { type: "connect", ep: d.ep, tab: "Claude Code" }; render(); break;
+    case "tab": S.sheet.tab = d.tab; render(); break;
+    case "ask-token": S.menu = null; S.dialog = { type: "token", ep: d.ep }; render(); break;
+    case "make-token": await newToken(d.ep); S.dialog = null; S.sheet = { type: "connect", ep: d.ep, tab: (S.sheet && S.sheet.tab) || "Claude Code" }; render(); break;
+    case "ask-delete-ep": S.menu = null; S.dialog = { type: "delete-endpoint", ep: d.ep }; render(); break;
+    case "delete-endpoint": delete S.draft.endpoints[d.ep]; delete S.newTokens[d.ep]; S.dialog = null; render(); break;
+    case "ask-delete-srv": S.menu = null; S.dialog = { type: "delete-server", s: d.s }; render(); break;
+    case "delete-server": deleteServer(d.s); S.dialog = null; render(); break;
+    case "copy": copy(d.text); break;
+    case "tokens-done": S.shownTokens = null; render(); break;
+    case "close": S.sheet = null; S.dialog = null; render(); break;
+  }
+});
+document.addEventListener("input", ev => {
+  const t = ev.target;
+  if (t.dataset.f && S.sheet) { S.sheet[t.dataset.f] = t.value; if (S.sheet.errs[t.dataset.f]) { delete S.sheet.errs[t.dataset.f]; render(); } }
+  if (t.dataset.d && S.dialog) { S.dialog[t.dataset.d] = t.value; if (S.dialog.err) { S.dialog.err = null; render(); } }
+});
+document.addEventListener("change", ev => {
+  const t = ev.target;
+  if (t.dataset.dS && S.dialog) { t.checked ? S.dialog.servers.add(t.dataset.dS) : S.dialog.servers.delete(t.dataset.dS); if (S.dialog.err) { S.dialog.err = null; render(); } }
+});
+document.addEventListener("keydown", ev => {
+  if (ev.key === "Escape" && (S.sheet || S.dialog || S.menu)) { S.sheet = null; S.dialog = null; S.menu = null; render(); }
+  if (ev.key === "Enter" && S.dialog && S.dialog.type === "add-endpoint" && ev.target.dataset.d === "name") endpointDone();
+  if ((ev.metaKey || ev.ctrlKey) && ev.key === "s") { ev.preventDefault(); if (changedItems().length && !S.saving) save(); }
+});
+addEventListener("beforeunload", ev => { if (S.loaded && (changedItems().length || Object.keys(S.newTokens).length)) { ev.preventDefault(); ev.returnValue = ""; } });
+
+// ───────────── demo data (?state=…) for screenshots of each state ─────────────
+const DEMO_TOOLS = {
+  files: ["read_text_file", "read_media_file", "read_multiple_files", "write_file", "edit_file", "create_directory", "list_directory", "list_directory_with_sizes", "directory_tree", "move_file", "search_files", "get_file_info", "list_allowed_directories", "read_file"],
+  github: ["get_file_contents", "search_repositories", "create_pull_request", "list_issues", "get_issue", "create_issue", "update_issue", "add_issue_comment", "list_pull_requests", "get_pull_request", "merge_pull_request", "list_commits", "get_commit", "create_branch", "push_files", "create_or_update_file", "fork_repository", "search_code", "search_issues", "search_users", "list_branches", "list_tags", "get_me", "list_notifications", "create_repository", "delete_file"],
+  notes: ["search_notes", "get_note", "create_note", "update_note", "list_notebooks", "tag_note"],
+};
+function demo(state) {
+  S.demo = state; S.key = "demo";
+  const conf = {
+    listen: "127.0.0.1:8808",
+    servers: {
+      files: { command: ["npx", "-y", "@modelcontextprotocol/server-filesystem", "~/Documents"] },
+      github: { url: "https://api.githubcopilot.com/mcp/", headers: { Authorization: "Bearer ${GITHUB_TOKEN}" } },
+      notes: { url: "https://notes.example.com/mcp" },
+      postgres: { command: ["uvx", "postgres-mcp", "--dsn", "${DATABASE_URL}"] },
+    },
+    endpoints: {
+      chatgpt: { servers: ["files", "notes"], token_sha256: "0".repeat(64) },
+      claude: { servers: ["files", "github", "notes"], token_sha256: "0".repeat(64) },
+      cursor: { servers: ["files", "github"], token_sha256: "0".repeat(64) },
+      readonly: { servers: ["files", "github"], tools: ["files__read_*", "files__list_directory", "github__get_*", "github__search_repositories"], token_sha256: "0".repeat(64) },
+    },
+  };
+  S.file = { path: "~/.config/plugcode/plugcode.toml", version: "0.1.0", listen: "127.0.0.1:8808", running: true, problem: null };
+  for (const [s, list] of Object.entries(DEMO_TOOLS)) S.tools[s] = { status: "ok", tools: list.map(n => ({ name: n, description: "" })) };
+  S.tools.postgres = { status: "error", error: "cannot start \"uvx\": No such file or directory (os error 2)" };
+  if (state === "empty") { conf.servers = {}; conf.endpoints = {}; S.tools = {}; }
+  if (state === "long") {
+    const many = []; for (let i = 0; i < 120; i++) many.push("search_repositories_by_topic_and_language_with_pagination_" + String(i).padStart(3, "0"));
+    conf.servers["enterprise-knowledge-base-production"] = { command: ["npx", "-y", "@company/enterprise-knowledge-base-mcp-server", "--workspace", "/Users/maria.fernanda/Documents/Projects/very long folder name/with spaces"] };
+    S.tools["enterprise-knowledge-base-production"] = { status: "ok", tools: many.map(n => ({ name: n, description: "" })) };
+    for (const n of ["linear", "slack", "sentry", "figma"]) { conf.servers[n] = { url: "https://mcp." + n + ".example.com/sse" }; S.tools[n] = { status: "ok", tools: Array.from({ length: 9 }, (_, i) => ({ name: n + "_tool_" + i, description: "" })) }; }
+    conf.endpoints["cursor-readonly-experiments"] = { servers: ["enterprise-knowledge-base-production", "linear"], token_sha256: "0".repeat(64) };
+    conf.endpoints["gemini"] = { servers: ["slack", "sentry", "figma"], token_sha256: "0".repeat(64) };
+    S.open.add("enterprise-knowledge-base-production");
+  }
+  if (state === "file-error") S.file.problem = "endpoints.work: the server \"notes2\" is not in [servers]";
+  if (state === "not-running") S.file.running = false;
+  S.orig = clone(conf); S.draft = clone(conf); S.loaded = true;
+  if (state === "default" || state === "draft" || state === "save-error") S.open.add("github");
+  if (state === "draft" || state === "save-error") { setServer("cursor", "postgres", true); setServer("chatgpt", "github", true); }
+  if (state === "save-error") S.saveError = "endpoints.work: servers is empty; an endpoint that shows nothing has no use";
+  if (state === "confirm-delete") S.dialog = { type: "delete-server", s: "files" };
+  if (state === "new-token") S.shownTokens = [{ endpoint: "claude", token: "pc_Vb3kq9WZ0xJt8fRrL2mYhN5cQpA7sEuD1oGiKwT4zXe" }];
+  if (state === "add-server") { S.sheet = { type: "server", orig: null, name: "postgres2", kind: "local", cmd: "uvx postgres-mcp --dsn ${DATABASE_URL}", env: "", url: "", headers: "", errs: {}, rest: {}, probe: { status: "ok", tools: ["query", "list_tables", "describe_table", "explain", "list_schemas"].map(n => ({ name: n, description: "" })), prompts: 0, resources: 2 } }; }
+  if (state === "connect") S.sheet = { type: "connect", ep: "claude", tab: "Claude Code" };
+  if (state === "add-endpoint") S.dialog = { type: "add-endpoint", name: "gemini", servers: new Set(["files", "notes"]), err: null };
+  if (state === "no-key") S.fatal = "key";
+  render();
+}
+
+// ───────────── start ─────────────
+(function start() {
+  const st = new URLSearchParams(location.search).get("state");
+  if (st) return demo(st);
+  if (location.hash.length > 1) {
+    S.key = decodeURIComponent(location.hash.slice(1));
+    sessionStorage.setItem("plugcode-key", S.key);
+    history.replaceState(null, "", location.pathname);
+  } else S.key = sessionStorage.getItem("plugcode-key");
+  if (!S.key) { S.fatal = "key"; return render(); }
+  render();
+  loadState(true);
+  setInterval(() => { if (!document.hidden && !S.saving) loadState(false); }, 4000);
+})();
+</script>
+</body>
+</html>
