@@ -783,7 +783,7 @@ function demo(state) {
       readonly: { servers: ["files", "github"], tools: ["files__read_*", "files__list_directory", "github__get_*", "github__search_repositories"], token_sha256: "0".repeat(64) },
     },
   };
-  S.file = { path: "~/.config/plugcode/plugcode.toml", version: "0.1.0", listen: "127.0.0.1:8808", running: true, problem: null };
+  S.file = { path: "~/.config/plugcode/plugcode.toml", version: "0.2.0", listen: "127.0.0.1:8808", running: true, problem: null };
   for (const [s, list] of Object.entries(DEMO_TOOLS)) S.tools[s] = { status: "ok", tools: list.map(n => ({ name: n, description: "" })) };
   S.tools.postgres = { status: "error", error: "cannot start \"uvx\": No such file or directory (os error 2)" };
   if (state === "empty") { conf.servers = {}; conf.endpoints = {}; S.tools = {}; }
