@@ -1,0 +1,25 @@
+{
+  "name": "interop",
+  "version": "1.0.0",
+  "description": "",
+  "main": "index.js",
+  "scripts": {
+    "test": "node run.mjs"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "ISC",
+  "type": "module",
+  "dependencies": {
+    "@modelcontextprotocol/inspector": "^2.18.0",
+    "@modelcontextprotocol/sdk": "^1.32.2",
+    "@modelcontextprotocol/server-everything": "^2.4.1",
+    "@modelcontextprotocol/server-filesystem": "^2.4.2",
+    "@modelcontextprotocol/server-memory": "^2.2.3",
+    "@modelcontextprotocol/server-sequential-thinking": "^2.2.1",
+    "ev-old": "npm:@modelcontextprotocol/server-everything@^2025.9.25",
+    "eventsource": "^5.1.7",
+    "mem-old": "npm:@modelcontextprotocol/server-memory@^2025.9.25"
+  },
+  "private": true
+}

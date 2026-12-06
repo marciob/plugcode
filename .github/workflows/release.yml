@@ -1,0 +1,42 @@
+# Build the release binaries when a version tag is pushed. To build the files of a tag
+# again, start the workflow by hand and give the tag.
+name: release
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: The version tag to build, for example v0.1.0
+        required: true
+permissions:
+  contents: write
+jobs:
+  build:
+    strategy:
+      matrix:
+        include:
+          - { target: aarch64-apple-darwin, os: macos-latest }
+          - { target: x86_64-apple-darwin, os: macos-latest }
+          - { target: x86_64-unknown-linux-musl, os: ubuntu-24.04 }
+          - { target: aarch64-unknown-linux-musl, os: ubuntu-24.04-arm }
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.tag || github.ref }}
+      - run: rustup target add ${{ matrix.target }}
+      - if: contains(matrix.target, 'musl')
+        run: sudo apt-get update && sudo apt-get install -y musl-tools
+      - if: matrix.target != 'x86_64-apple-darwin'
+        run: cargo test --release -p plugcode
+      - run: cargo build --release -p plugcode --target ${{ matrix.target }}
+      - run: |
+          cp target/${{ matrix.target }}/release/plugcode plugcode-${{ matrix.target }}
+          shasum -a 256 plugcode-${{ matrix.target }} > plugcode-${{ matrix.target }}.sha256
+      - uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ inputs.tag || github.ref_name }}
+          files: |
+            plugcode-${{ matrix.target }}
+            plugcode-${{ matrix.target }}.sha256

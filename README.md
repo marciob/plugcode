@@ -1,0 +1,185 @@
+# plugcode
+
+One small binary that merges any MCP servers into as many endpoints as you want.
+
+You have many MCP servers. Each AI client (ChatGPT, Claude, Gemini, Cursor) wants its own
+copy of the list. When one server changes, you must change it in each client.
+
+With plugcode, each client has one URL. You change the configuration file one time, and
+all clients get the change.
+
+```
+ChatGPT ──► /mcp/work ───┐                 ┌──► github (remote)
+Claude  ──► /mcp/all  ───┤    plugcode     ├──► files  (local command)
+Cursor  ──► /mcp/code ───┘                 └──► notes  (remote)
+```
+
+- **Small.** One static binary of 2.0 MB. About 2 MB of memory when idle. No runtime, no
+  database, no Docker.
+- **Any mix.** Local servers (stdio) and remote servers (Streamable HTTP, and the old
+  HTTP+SSE) together.
+- **Many endpoints.** Each endpoint is one URL with its own token and its own set of
+  servers and tools.
+- **Change one time.** The gateway reads the file again when it changes. Open clients get
+  a `list_changed` notification.
+- **Closed by default.** Each endpoint needs a token. The gateway listens on `127.0.0.1`.
+  An endpoint sees only what you put in it.
+- **Both protocol eras.** It speaks MCP `2026-07-28` (stateless) and the older revisions
+  (`2025-11-25` to `2024-11-05`) to clients and to servers, and it translates between them.
+
+The numbers and how to get them again: [bench/RESULTS.md](bench/RESULTS.md).
+
+## Install
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/marciob/plugcode/main/install.sh | sh
+```
+
+The script gets the release binary for your system (macOS or Linux, ARM or x86-64), checks
+its SHA-256 and puts it in `~/.local/bin`. It does not use `sudo`.
+
+From the source: `cargo install --git https://github.com/marciob/plugcode plugcode`.
+
+## Start
+
+1. Make a configuration file with a new token:
+
+   ```sh
+   plugcode init
+   ```
+
+   The command prints the token one time. Keep it.
+
+2. Open the file (`~/.config/plugcode/plugcode.toml`) and add your servers:
+
+   ```toml
+   listen = "127.0.0.1:8808"
+
+   [servers.files]
+   command = ["npx", "-y", "@modelcontextprotocol/server-filesystem", "/Users/me/docs"]
+
+   [servers.notes]
+   url = "https://notes.example.com/mcp"
+   headers = { Authorization = "Bearer ${NOTES_TOKEN}" }
+
+   [endpoints.all]
+   servers = ["files", "notes"]
+   token_sha256 = "…"          # written by `plugcode init`
+   ```
+
+3. Start the gateway:
+
+   ```sh
+   plugcode
+   ```
+
+4. Give the client the URL `http://127.0.0.1:8808/mcp/all` and the header
+   `Authorization: Bearer <token>`.
+
+To see what each endpoint shows, run `plugcode check`.
+
+## Endpoints
+
+An endpoint is a named view. Make as many as you want from the same servers.
+
+```toml
+[endpoints.readonly]
+servers = ["files"]
+tools = ["files__read_*", "files__list_*"]   # only these tools
+deny = ["files__read_secret"]                # never these
+token_sha256 = "…"                           # run: plugcode token
+```
+
+| Key | Meaning | Default |
+|---|---|---|
+| `servers` | The servers that the endpoint can see. | necessary |
+| `token_sha256` | SHA-256 of the token. Make both with `plugcode token`. | necessary |
+| `token` | The token as text. `"${NAME}"` reads an environment variable. | |
+| `tools` | Patterns for permitted tools. `*` matches any text. | all tools |
+| `deny` | Patterns for tools that are never shown. | none |
+| `prefix` | `true`: tool names are `server__tool`. `false`: the names of the origin. | `true` |
+| `resources`, `prompts` | Show resources and prompts of the servers. | `true`; `false` when `tools` or `deny` is set |
+| `url_token` | Accept the token in the URL: `/mcp/<name>/<token>`. | `false` |
+| `auth = "none"` | No token. Permitted only when `listen` is a loopback address. | |
+
+A tool that an endpoint does not permit gives the same answer as a tool that does not
+exist.
+
+## Servers
+
+| Key | Meaning | Default |
+|---|---|---|
+| `command` | A local server: the program and its arguments. | |
+| `env` | Environment variables for a local server. | none |
+| `cwd` | The directory where a local server starts. | |
+| `inherit_env` | `true`: give the local server all variables of the gateway. | `false` |
+| `url` | A remote server (Streamable HTTP, or the old HTTP+SSE). | |
+| `headers` | HTTP headers for a remote server. | none |
+| `timeout` | Seconds to wait for one answer. | `300` |
+| `idle_stop` | Stop a local server after this many seconds without a call. `0` = never. | `0` |
+| `refresh` | Seconds before the gateway reads the lists of a server again. | `300` remote, `0` local |
+| `protocol` | `auto`, `legacy` or `modern`. | `auto` |
+
+Top-level keys: `listen` (`127.0.0.1:8808`), `workers` (`1`; `0` = one per CPU core),
+`max_body` (4 MiB), `allowed_origins` (none), `cache_dir` (`~/.cache/plugcode`, `"off"`
+to disable).
+
+## How it stays small
+
+- All clients share one connection to each origin server. Ten clients do not start ten
+  copies of a local server.
+- A local server starts on its first call. The gateway keeps the tool list of the last run
+  on disk, so `tools/list` does not start a process.
+- An endpoint view (the merged tool list and the routes) is built one time and sent as
+  ready bytes until a list changes.
+- The gateway does not parse the arguments and results of a call. It reads the envelope
+  and copies the remainder.
+- One thread by default. Each extra worker is one thread with its own event loop, and a
+  call never moves between threads.
+
+## Security
+
+- Each endpoint needs a token. A configuration without a token does not load.
+- The gateway compares the SHA-256 of tokens in constant time. A wrong token and a wrong
+  endpoint name get the same answer.
+- The default address is `127.0.0.1`. `auth = "none"` is refused on other addresses.
+- A request with an `Origin` header that is not permitted gets `403` (DNS rebinding).
+- A local server gets a clean environment: `PATH`, `HOME`, a few locale variables, and
+  what you write in `env`. It does not get the secrets of the gateway or of other servers.
+- The gateway makes no outgoing connection apart from the servers in the file. It has no
+  telemetry and no update check.
+- The token is not in the configuration file when you use `token_sha256`.
+
+To use an endpoint from a cloud client (ChatGPT, Gemini), put an HTTPS tunnel or a reverse
+proxy in front of the gateway. The gateway does not do TLS for clients.
+
+## Clients that can only start a process
+
+```json
+{ "command": "plugcode", "args": ["stdio", "all", "-c", "/path/plugcode.toml"] }
+```
+
+## Status
+
+Version 0.1. These parts are not done:
+
+- **OAuth.** The gateway does not log in to a remote server with OAuth, and it is not an
+  OAuth server for clients. Use static headers for servers and a bearer token (or
+  `url_token`) for clients.
+- **The old HTTP+SSE transport for clients.** A remote server can use it; the gateway finds
+  that out automatically. A client must use Streamable HTTP or stdio.
+- **Sampling, elicitation and roots** for legacy servers. A client and a server that both
+  speak `2026-07-28` can use them, because that revision carries them inside results.
+- **Resource subscriptions.**
+- **Windows.**
+
+## Develop
+
+```sh
+cargo build --release
+cargo test --release            # unit tests
+python3 tests/e2e.py            # end-to-end: equivalence, isolation, reload, lifecycle
+python3 bench/run.py            # the benchmark (see bench/README.md)
+```
+
+MIT licence.

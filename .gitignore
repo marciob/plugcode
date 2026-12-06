@@ -1,0 +1,13 @@
+target/
+*.log
+/bench/competitors/
+/bench/results/raw/
+.DS_Store
+node_modules/
+__pycache__/
+.venv/
+.venv-old/
+/tests/interop/.run/
+/bench/results/*.log
+ai-docs/
+/bench/NOTES.md

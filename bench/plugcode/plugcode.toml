@@ -1,0 +1,13 @@
+# The configuration that the benchmark uses for plugcode. All settings are the defaults.
+listen = "127.0.0.1:9200"
+cache_dir = "off"
+
+[servers.alpha]
+url = "http://127.0.0.1:9101/mcp"
+
+[servers.beta]
+url = "http://127.0.0.1:9102/mcp"
+
+[endpoints.bench]
+servers = ["alpha", "beta"]
+token = "bench-token-0123456789abcdef"

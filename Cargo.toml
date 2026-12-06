@@ -1,0 +1,30 @@
+[package]
+name = "plugcode"
+version = "0.1.0"
+edition = "2024"
+repository = "https://github.com/marciob/plugcode"
+license = "MIT"
+description = "One small binary that merges any MCP servers into as many endpoints as you want."
+
+[dependencies]
+tokio = { version = "1", default-features = false, features = ["rt-multi-thread", "net", "io-util", "io-std", "process", "time", "sync", "signal", "macros"] }
+hyper = { version = "1", default-features = false, features = ["http1", "server", "client"] }
+hyper-util = { version = "0.1", default-features = false, features = ["tokio", "client-legacy", "http1"] }
+http-body-util = "0.1"
+bytes = "1"
+hyper-rustls = { version = "0.27", default-features = false, features = ["http1", "ring", "webpki-roots", "tls12"] }
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["raw_value", "preserve_order"] }
+toml = { version = "0.8", default-features = false, features = ["parse"] }
+ring = "0.17"
+
+[profile.release]
+opt-level = "s"   # same speed as 3 in the benchmark, and 20 % smaller
+lto = "fat"
+codegen-units = 1
+panic = "abort"
+strip = true
+
+[workspace]
+members = [".", "bench/mockmcp"]

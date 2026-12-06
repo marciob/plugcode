@@ -1,0 +1,4 @@
+{"name": "plugcode", "version": "0.1.0", "language": "Rust", "binary": "../../target/release/plugcode", "port": 9200,
+ "mcp_url": "http://127.0.0.1:9200/mcp/bench", "headers": {"Authorization": "Bearer bench-token-0123456789abcdef"},
+ "needs_initialize": false, "session_header": false, "alpha_echo_tool": "alpha__echo", "beta_echo_tool": "beta__echo",
+ "process_pattern": "target/release/plugcode serve -q -c plugcode.toml", "notes": "Default settings. Auth is on (it cannot be turned off for a non-loopback address)."}
