@@ -2788,6 +2788,8 @@ def life_down(t, fx):
         r = gw.ep("only", tok + "2").rpc("tools/list")
         t.ok(r.status == 200 and result_of(r, "tools") == [], "an endpoint whose one origin is down answers an empty list: %r" % r)
         t.ok("initialize" and "result" in (g.init_result.msg or {}), "initialize is answered when origins are down")
+        instr = ((g.init_result.msg or {}).get("result") or {}).get("instructions") or ""
+        t.ok("Not available now: late, bad." in instr, "the instructions name the origins that are down: %r" % instr)
         late = MockHttp("late", 2, "legacy", port=port)
         t0 = time.time()
         el = wait_until(lambda: "late__echo" in [x["name"] for x in result_of(g.rpc("tools/list"), "tools") or []], 22, 0.5)
@@ -2795,6 +2797,10 @@ def life_down(t, fx):
         t.eq(text_of(call_echo(g, "late", "back")), "back", "a call of the origin that came up is answered")
         t.ok(wait_until(lambda: "late__echo" in [x["name"] for x in result_of(gw.ep("only", tok + "2").rpc("tools/list"), "tools") or []], 17, 0.5) is not None, "the endpoint with only that origin lists it too")
         t.eq(text_of(call_echo(g, "up", "b")), "b", "the other origin still answers")
+        g2 = gw.ep("e", tok)
+        g2.rpc("ping")
+        instr = ((g2.init_result.msg or {}).get("result") or {}).get("instructions") or ""
+        t.ok("Not available now: bad." in instr and "late," not in instr, "after it comes up, the origin is not in the notice: %r" % instr)
     finally:
         gw.stop()
         up.stop()

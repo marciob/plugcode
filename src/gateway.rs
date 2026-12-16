@@ -231,9 +231,13 @@ impl Endpoint {
         let (mut has_prompts, mut has_resources, mut has_completions) = (false, false, false);
         let mut instructions = Vec::new();
         let mut templates_seen = std::collections::HashSet::new();
+        let mut down = Vec::new();
         for (si, l) in lists.iter().enumerate() {
-            let Some(l) = l else { continue };
             let server = &self.servers[si].name;
+            let Some(l) = l else {
+                down.push(server.as_str());
+                continue;
+            };
             for (ti, t) in l.tools.iter().enumerate() {
                 let canonical = format!("{server}{SEP}{}", t.name);
                 if !self.permits(&canonical) {
@@ -306,6 +310,10 @@ impl Endpoint {
             if has_resources { ",\"resources\":{\"listChanged\":true}" } else { "" },
             if has_completions { ",\"completions\":{}" } else { "" }
         );
+        // Tell the client which servers are missing, so that it does not look for their tools.
+        if !down.is_empty() {
+            instructions.push(format!("Not available now: {}. Their tools are not in this list.", down.join(", ")));
+        }
         v.instructions = (!instructions.is_empty()).then(|| instructions.join("\n"));
         v.lists = lists;
         v
