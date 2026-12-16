@@ -3102,6 +3102,26 @@ def oauth_jwt(t, fx):
             r = http_req(gw.port, "POST", "/mcp/" + name, json.dumps({"jsonrpc": "2.0", "id": 1, "method": "ping"}), h2)
             t.eq((r.status, r.h("www-authenticate")), (401, "Bearer"), "endpoint %s: a plain 401, with no metadata" % name)
         t.eq(gw.ep("t", tok).rpc("ping").status, 200, "the endpoint with a static token still works")
+
+        def stream_secs(token, wait):
+            """Open the GET stream; return the seconds until the gateway ends it, or None."""
+            c = http.client.HTTPConnection("127.0.0.1", gw.port, timeout=wait)
+            t0 = time.time()
+            try:
+                c.request("GET", "/mcp/o", headers={"Accept": "text/event-stream", "Authorization": "Bearer " + token})
+                r = c.getresponse()
+                if r.status != 200:
+                    return "HTTP %d" % r.status
+                r.read()
+                return time.time() - t0
+            except (socket.timeout, TimeoutError):
+                return None
+            finally:
+                c.close()
+
+        el = stream_secs(signed(exp=int(time.time()) + 3), 12)
+        t.ok(isinstance(el, float) and el < 6, "a stream ends when its token expires (token for 3 s: %r)" % el)
+        t.eq(stream_secs(signed(exp=int(time.time()) + 600), 5), None, "a stream with a token that is still valid stays open (control)")
     finally:
         gw.stop()
         up.stop()

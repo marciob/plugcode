@@ -115,13 +115,17 @@ fn bearer(req: &Request<Incoming>) -> Option<&str> {
 }
 
 /// Check the JWT of a request to an endpoint with `auth = "jwt"`.
-async fn authorize_jwt(ep: &Endpoint, req: &Request<Incoming>, path_token: Option<&str>) -> Result<(), Resp> {
+/// `Ok`: the moment when the token expires. A stream ends then.
+async fn authorize_jwt(ep: &Endpoint, req: &Request<Incoming>, path_token: Option<&str>) -> Result<tokio::time::Instant, Resp> {
     let o = ep.cfg.oauth.as_ref().expect("an OAuth endpoint");
     let meta = prm_url(o, &ep.name);
     // A token in the URL is never accepted here.
     let (None, Some(token)) = (path_token, bearer(req)) else { return Err(unauthorized(Some(&meta), None)) };
     match crate::jwt::verify(o, token).await {
-        Ok(()) => Ok(()),
+        Ok(exp) => {
+            let left = exp.saturating_sub(std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0));
+            Ok(tokio::time::Instant::now() + Duration::from_secs(left))
+        }
         Err(crate::jwt::Refusal::Invalid) => Err(unauthorized(Some(&meta), Some("invalid_token"))),
         Err(crate::jwt::Refusal::Scope) => {
             let mut r = json(403, "{\"error\":\"insufficient_scope\"}".into());
@@ -224,20 +228,20 @@ pub async fn route(app: Arc<App>, req: Request<Incoming>) -> Result<Resp, Infall
         return Ok(json(403, "{\"jsonrpc\":\"2.0\",\"error\":{\"code\":-32600,\"message\":\"this Origin is not permitted\"}}".into()));
     }
     let oauth_ep = app.state().endpoints.get(name).filter(|e| e.cfg.oauth.is_some()).cloned();
-    let ep = match oauth_ep {
+    let (ep, until) = match oauth_ep {
         Some(ep) => match authorize_jwt(&ep, &req, path_token).await {
-            Ok(()) => ep,
+            Ok(until) => (ep, Some(until)),
             Err(r) => return Ok(r),
         },
         None => match authorize(&app, &req, name, path_token) {
-            Some(ep) => ep,
+            Some(ep) => (ep, None),
             None => return Ok(unauthorized(None, None)),
         },
     };
     Ok(match *req.method() {
-        Method::POST => post(app, ep, req).await,
+        Method::POST => post(app, ep, req, until).await,
         // The stream of the legacy era for server-to-client messages.
-        Method::GET if req.headers().get("accept").and_then(|v| v.to_str().ok()).is_some_and(|a| a.contains("text/event-stream")) => listen(app, ep, None, Filter { tools: true, prompts: true, resources: true }),
+        Method::GET if req.headers().get("accept").and_then(|v| v.to_str().ok()).is_some_and(|a| a.contains("text/event-stream")) => listen(app, ep, None, Filter { tools: true, prompts: true, resources: true }, until),
         _ => {
             let mut r = reply(405, "text/plain", "");
             r.headers_mut().insert("allow", HeaderValue::from_static("POST, GET"));
@@ -281,7 +285,7 @@ fn check_modern(req_headers: &hyper::HeaderMap, method: &str, params: Option<&st
     Ok(())
 }
 
-async fn post(app: Arc<App>, ep: Arc<Endpoint>, req: Request<Incoming>) -> Resp {
+async fn post(app: Arc<App>, ep: Arc<Endpoint>, req: Request<Incoming>, until: Option<tokio::time::Instant>) -> Resp {
     let max = app.state().cfg.max_body;
     let (parts, body) = req.into_parts();
     let body = match Limited::new(body, max).collect().await {
@@ -326,7 +330,7 @@ async fn post(app: Arc<App>, ep: Arc<Endpoint>, req: Request<Incoming>) -> Resp 
                 resources: bool,
             }
             let n: N = params.and_then(fields).and_then(|f| f.get("notifications")).and_then(|n| serde_json::from_str(n).ok()).unwrap_or_default();
-            return listen(app, ep, Some(id.to_string()), Filter { tools: n.tools, prompts: n.prompts, resources: n.resources });
+            return listen(app, ep, Some(id.to_string()), Filter { tools: n.tools, prompts: n.prompts, resources: n.resources }, until);
         }
     } else if params.is_some_and(|p| p.contains(META_VERSION)) && params.and_then(fields).and_then(|f| f.get("_meta")).and_then(fields).is_some_and(|m| m.get(META_VERSION).is_some()) {
         let e = RpcErr::new(-32020, "Header mismatch: the body names a protocol version and the MCP-Protocol-Version header is missing");
@@ -389,7 +393,9 @@ async fn post(app: Arc<App>, ep: Arc<Endpoint>, req: Request<Incoming>) -> Resp 
 
 /// A long stream that tells the client when the lists of the endpoint change.
 /// `sub` is the request id of a modern `subscriptions/listen`; `None` is the legacy GET stream.
-fn listen(app: Arc<App>, ep: Arc<Endpoint>, sub: Option<String>, filter: Filter) -> Resp {
+/// `until`: the moment when the JWT of the request expires. The stream ends then, and the
+/// client must open it again with a new token.
+fn listen(app: Arc<App>, ep: Arc<Endpoint>, sub: Option<String>, filter: Filter, until: Option<tokio::time::Instant>) -> Resp {
     let (tx, rx) = mpsc::channel::<Bytes>(16);
     let mut changes = app.changes.subscribe();
     tokio::spawn(async move {
@@ -403,11 +409,28 @@ fn listen(app: Arc<App>, ep: Arc<Endpoint>, sub: Option<String>, filter: Filter)
                 return;
             }
         }
+        let end = async |tx: &mpsc::Sender<Bytes>| {
+            if let Some(meta) = &meta {
+                let id = sub.as_deref().unwrap_or("null");
+                let _ = tx.send(sse_event(&format!("{{\"jsonrpc\":\"2.0\",\"id\":{id},\"result\":{{\"resultType\":\"complete\",{meta}}}}}"))).await;
+            }
+        };
+        let expiry = async {
+            match until {
+                Some(t) => tokio::time::sleep_until(t).await,
+                None => std::future::pending().await,
+            }
+        };
+        tokio::pin!(expiry);
         let mut alive = tokio::time::interval(Duration::from_secs(25));
         alive.tick().await;
         loop {
             let name = tokio::select! {
                 _ = tx.closed() => return,
+                _ = &mut expiry => {
+                    end(&tx).await;
+                    return;
+                }
                 _ = alive.tick() => {
                     if tx.send(Bytes::from_static(b": keep-alive\n\n")).await.is_err() {
                         return;
@@ -423,10 +446,7 @@ fn listen(app: Arc<App>, ep: Arc<Endpoint>, sub: Option<String>, filter: Filter)
             // The stream ends when the endpoint goes away or gets a new token.
             let state = app.state();
             let Some(now) = state.endpoints.get(&ep.name).filter(|e| e.cfg.token_hash == ep.cfg.token_hash && e.cfg.oauth == ep.cfg.oauth) else {
-                if let Some(meta) = &meta {
-                    let id = sub.as_deref().unwrap_or("null");
-                    let _ = tx.send(sse_event(&format!("{{\"jsonrpc\":\"2.0\",\"id\":{id},\"result\":{{\"resultType\":\"complete\",{meta}}}}}"))).await;
-                }
+                end(&tx).await;
                 return;
             };
             let mine = &*name == "*" || name.strip_prefix('@').is_some_and(|e| e == ep.name) || now.cfg.servers.iter().any(|s| s.as_str() == &*name);

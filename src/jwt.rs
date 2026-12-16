@@ -103,7 +103,7 @@ pub fn parse<'a>(cfg: &OAuthCfg, token: &'a str) -> Result<Parsed<'a>, Refusal> 
 }
 
 /// Check the signature with one of `keys`, then the claims. `None`: no key fits.
-pub fn check(cfg: &OAuthCfg, t: &Parsed, keys: &[Jwk], now: u64) -> Option<Result<(), Refusal>> {
+pub fn check(cfg: &OAuthCfg, t: &Parsed, keys: &[Jwk], now: u64) -> Option<Result<u64, Refusal>> {
     let mut fitting = keys.iter().filter(|k| key_fits(k, &t.alg) && (t.kid.is_none() || k.kid == t.kid)).peekable();
     fitting.peek()?;
     if !fitting.any(|k| sig_ok(&k.key, t.signed.as_bytes(), &t.sig)) {
@@ -112,7 +112,8 @@ pub fn check(cfg: &OAuthCfg, t: &Parsed, keys: &[Jwk], now: u64) -> Option<Resul
     Some(claims_ok(cfg, &t.claims, now))
 }
 
-fn claims_ok(cfg: &OAuthCfg, c: &serde_json::Map<String, Value>, now: u64) -> Result<(), Refusal> {
+/// `Ok`: the time (`exp`, in seconds since 1970) when the token stops being valid.
+fn claims_ok(cfg: &OAuthCfg, c: &serde_json::Map<String, Value>, now: u64) -> Result<u64, Refusal> {
     if c.get("iss").and_then(Value::as_str) != Some(cfg.issuer.as_str()) {
         return Err(Refusal::Invalid);
     }
@@ -143,7 +144,7 @@ fn claims_ok(cfg: &OAuthCfg, c: &serde_json::Map<String, Value>, now: u64) -> Re
     if !cfg.scopes.iter().all(|s| have.contains(&s.as_str())) {
         return Err(Refusal::Scope);
     }
-    Ok(())
+    Ok(exp)
 }
 
 /// The keys of a JWKS document. Keys that the gateway cannot use are left out.
@@ -280,8 +281,8 @@ async fn keys(cfg: &OAuthCfg, fresh: bool) -> Option<Arc<Vec<Jwk>>> {
     }
 }
 
-/// Check a bearer token for an endpoint.
-pub async fn verify(cfg: &OAuthCfg, token: &str) -> Result<(), Refusal> {
+/// Check a bearer token for an endpoint. `Ok`: the `exp` of the token.
+pub async fn verify(cfg: &OAuthCfg, token: &str) -> Result<u64, Refusal> {
     let t = parse(cfg, token)?;
     // The claims are checked before the keys are fetched: a token for another issuer does
     // not make the gateway call the network.
@@ -343,7 +344,7 @@ mod tests {
         let c = cfg();
         let tok = s.sign(header, claims);
         let t = parse(&c, &tok)?;
-        check(&c, &t, &s.keys(), 1000).unwrap_or(Err(Refusal::Invalid))
+        check(&c, &t, &s.keys(), 1000).unwrap_or(Err(Refusal::Invalid)).map(|exp| assert_eq!(exp, 2000))
     }
 
     #[test]
@@ -391,7 +392,7 @@ mod tests {
         let none = format!("{}.{}.", enc(&serde_json::json!({"alg": "none", "typ": "at+jwt"})), hp.split_once('.').unwrap().1);
         assert!(parse(&c, &none).is_err(), "alg none");
         let changed = format!("{}.{}.{sig}", hp.split_once('.').unwrap().0, enc(&with("aud", "https://g/mcp/e".into()).as_object().map(|o| { let mut o = o.clone(); o.insert("sub".into(), "x".into()); Value::Object(o) }).unwrap()));
-        assert_eq!(check(&c, &parse(&c, &changed).unwrap(), &s.keys(), 1000), Some(inv), "changed payload");
+        assert_eq!(check(&c, &parse(&c, &changed).unwrap(), &s.keys(), 1000), Some(Err(Refusal::Invalid)), "changed payload");
         let other = Signer::new();
         assert_eq!(check(&c, &parse(&c, &tok).unwrap(), &other.keys(), 1000), Some(Err(Refusal::Invalid)), "other key");
         assert_eq!(check(&c, &parse(&c, &tok).unwrap(), &[], 1000), None, "no key fits: get the keys again");
@@ -400,7 +401,7 @@ mod tests {
         let mut loose = cfg();
         loose.require_at_jwt = false;
         let tok = s.sign(serde_json::json!({"alg": "ES256", "typ": "JWT", "kid": "ec"}), good_claims());
-        assert_eq!(check(&loose, &parse(&loose, &tok).unwrap(), &s.keys(), 1000), Some(Ok(())), "require_at_jwt = false accepts typ JWT");
+        assert_eq!(check(&loose, &parse(&loose, &tok).unwrap(), &s.keys(), 1000), Some(Ok(2000)), "require_at_jwt = false accepts typ JWT");
     }
 
     #[test]
