@@ -365,7 +365,7 @@ type HttpClient = Client<hyper_rustls::HttpsConnector<HttpConnector>, Full<Bytes
 
 /// Each worker thread has its own connection pool, so a call never moves between threads.
 /// The TLS settings (the root certificates) are built once and shared.
-fn http_client() -> HttpClient {
+pub(crate) fn http_client() -> HttpClient {
     use hyper_rustls::ConfigBuilderExt;
     static TLS: OnceLock<rustls::ClientConfig> = OnceLock::new();
     thread_local! {

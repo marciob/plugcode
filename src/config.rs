@@ -57,6 +57,8 @@ struct RawEndpoint {
     issuer: Option<String>,
     audience: Option<String>,
     scopes: Option<Vec<String>>,
+    jwks_url: Option<String>,
+    require_at_jwt: Option<bool>,
 }
 
 /// `auth = "jwt"`: an external authorization server issues the tokens of the endpoint.
@@ -68,6 +70,10 @@ pub struct OAuthCfg {
     /// The `aud` that a token must have. Default: `resource`.
     pub audience: String,
     pub scopes: Vec<String>,
+    /// The address of the keys. Default: found in the metadata of the issuer.
+    pub jwks_url: Option<String>,
+    /// Accept only `typ` = `at+jwt` (RFC 9068). Some servers write `JWT`.
+    pub require_at_jwt: bool,
 }
 
 #[derive(Clone, PartialEq, Debug)]
@@ -145,7 +151,7 @@ fn expand(s: &str, what: &str) -> Result<String, String> {
 }
 
 /// HTTPS, or HTTP to this computer (for tests and for a local authorization server).
-fn https_or_loopback(u: &str) -> bool {
+pub(crate) fn https_or_loopback(u: &str) -> bool {
     if u.starts_with("https://") && u.len() > 8 {
         return true;
     }
@@ -231,8 +237,8 @@ impl Config {
                 }
             }
             let jwt = e.auth.as_deref() == Some("jwt");
-            if !jwt && (e.issuer.is_some() || e.audience.is_some() || e.scopes.is_some()) {
-                return Err(format!("{w}: issuer, audience and scopes apply only with auth = \"jwt\""));
+            if !jwt && (e.issuer.is_some() || e.audience.is_some() || e.scopes.is_some() || e.jwks_url.is_some() || e.require_at_jwt.is_some()) {
+                return Err(format!("{w}: issuer, audience, scopes, jwks_url and require_at_jwt apply only with auth = \"jwt\""));
             }
             let oauth = if jwt {
                 if e.token.is_some() || e.token_sha256.is_some() {
@@ -246,8 +252,17 @@ impl Config {
                 if !https_or_loopback(&issuer) {
                     return Err(format!("{w}: issuer must start with https:// (http:// only for localhost or 127.0.0.1)"));
                 }
+                if let Some(j) = &e.jwks_url
+                    && !https_or_loopback(j)
+                {
+                    return Err(format!("{w}: jwks_url must start with https:// (http:// only for localhost or 127.0.0.1)"));
+                }
+                // A scope is one word of printable characters (RFC 6749, section 3.3).
+                if e.scopes.iter().flatten().any(|s| s.is_empty() || !s.bytes().all(|b| (0x21..=0x7e).contains(&b) && b != b'"' && b != b'\\')) {
+                    return Err(format!("{w}: a scope is one word, with no space, quote or backslash"));
+                }
                 let resource = format!("{base}/mcp/{name}");
-                Some(OAuthCfg { audience: e.audience.unwrap_or_else(|| resource.clone()), resource, issuer, scopes: e.scopes.unwrap_or_default() })
+                Some(OAuthCfg { audience: e.audience.unwrap_or_else(|| resource.clone()), resource, issuer, scopes: e.scopes.unwrap_or_default(), jwks_url: e.jwks_url, require_at_jwt: e.require_at_jwt.unwrap_or(true) })
             } else {
                 None
             };

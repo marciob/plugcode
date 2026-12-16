@@ -90,16 +90,46 @@ fn sse_response(rx: mpsc::Receiver<Bytes>) -> Resp {
     r
 }
 
-fn unauthorized(meta: Option<&str>) -> Resp {
+/// 401. An OAuth endpoint names its Protected Resource Metadata (RFC 9728, section 5.1), so
+/// a client can find the authorization server. `error`: the error code of RFC 6750.
+fn unauthorized(meta: Option<&str>, error: Option<&str>) -> Resp {
     let mut r = json(401, "{\"error\":\"unauthorized\"}".into());
-    // An OAuth endpoint names its Protected Resource Metadata (RFC 9728, section 5.1), so a
-    // client can find the authorization server.
-    let h = match meta {
-        Some(m) => HeaderValue::from_str(&format!("Bearer resource_metadata=\"{m}\"")).unwrap_or(HeaderValue::from_static("Bearer")),
-        None => HeaderValue::from_static("Bearer"),
-    };
-    r.headers_mut().insert("www-authenticate", h);
+    let mut v = String::from("Bearer");
+    let mut parts = Vec::new();
+    if let Some(e) = error {
+        parts.push(format!("error=\"{e}\""));
+    }
+    if let Some(m) = meta {
+        parts.push(format!("resource_metadata=\"{m}\""));
+    }
+    if !parts.is_empty() {
+        v.push(' ');
+        v.push_str(&parts.join(", "));
+    }
+    r.headers_mut().insert("www-authenticate", HeaderValue::from_str(&v).unwrap_or(HeaderValue::from_static("Bearer")));
     r
+}
+
+fn bearer(req: &Request<Incoming>) -> Option<&str> {
+    req.headers().get("authorization").and_then(|v| v.to_str().ok()).and_then(|v| v.strip_prefix("Bearer ").or_else(|| v.strip_prefix("bearer ")))
+}
+
+/// Check the JWT of a request to an endpoint with `auth = "jwt"`.
+async fn authorize_jwt(ep: &Endpoint, req: &Request<Incoming>, path_token: Option<&str>) -> Result<(), Resp> {
+    let o = ep.cfg.oauth.as_ref().expect("an OAuth endpoint");
+    let meta = prm_url(o, &ep.name);
+    // A token in the URL is never accepted here.
+    let (None, Some(token)) = (path_token, bearer(req)) else { return Err(unauthorized(Some(&meta), None)) };
+    match crate::jwt::verify(o, token).await {
+        Ok(()) => Ok(()),
+        Err(crate::jwt::Refusal::Invalid) => Err(unauthorized(Some(&meta), Some("invalid_token"))),
+        Err(crate::jwt::Refusal::Scope) => {
+            let mut r = json(403, "{\"error\":\"insufficient_scope\"}".into());
+            let v = format!("Bearer error=\"insufficient_scope\", scope=\"{}\", resource_metadata=\"{meta}\"", o.scopes.join(" "));
+            r.headers_mut().insert("www-authenticate", HeaderValue::from_str(&v).unwrap_or(HeaderValue::from_static("Bearer")));
+            Err(r)
+        }
+    }
 }
 
 /// The path of the Protected Resource Metadata of an endpoint (RFC 9728, section 3.1).
@@ -132,7 +162,7 @@ fn is_loopback_host(host: &str) -> bool {
 fn authorize(app: &App, req: &Request<Incoming>, name: &str, path_token: Option<&str>) -> Option<Arc<Endpoint>> {
     let state = app.state();
     let ep = state.endpoints.get(name);
-    let bearer = req.headers().get("authorization").and_then(|v| v.to_str().ok()).and_then(|v| v.strip_prefix("Bearer ").or_else(|| v.strip_prefix("bearer ")));
+    let bearer = bearer(req);
     // A path below the endpoint is a token, and only an endpoint with `url_token` reads it.
     // On other endpoints there is nothing below the name.
     if path_token.is_some() && !ep.is_some_and(|e| e.cfg.url_token) {
@@ -140,8 +170,7 @@ fn authorize(app: &App, req: &Request<Incoming>, name: &str, path_token: Option<
         return None;
     }
     let token = path_token.or(bearer);
-    // An OAuth endpoint takes only a JWT of its authorization server. The check of the JWT is
-    // not done yet, so the endpoint refuses all requests (closed, not open).
+    // An OAuth endpoint is checked in `authorize_jwt`, never here.
     if ep.is_some_and(|e| e.cfg.oauth.is_some()) {
         let _ = token;
         return None;
@@ -194,9 +223,16 @@ pub async fn route(app: Arc<App>, req: Request<Incoming>) -> Result<Resp, Infall
     if !origin_ok(&app, &req) {
         return Ok(json(403, "{\"jsonrpc\":\"2.0\",\"error\":{\"code\":-32600,\"message\":\"this Origin is not permitted\"}}".into()));
     }
-    let Some(ep) = authorize(&app, &req, name, path_token) else {
-        let meta = if path_token.is_none() { app.state().endpoints.get(name).and_then(|e| e.cfg.oauth.as_ref().map(|o| prm_url(o, name))) } else { None };
-        return Ok(unauthorized(meta.as_deref()));
+    let oauth_ep = app.state().endpoints.get(name).filter(|e| e.cfg.oauth.is_some()).cloned();
+    let ep = match oauth_ep {
+        Some(ep) => match authorize_jwt(&ep, &req, path_token).await {
+            Ok(()) => ep,
+            Err(r) => return Ok(r),
+        },
+        None => match authorize(&app, &req, name, path_token) {
+            Some(ep) => ep,
+            None => return Ok(unauthorized(None, None)),
+        },
     };
     Ok(match *req.method() {
         Method::POST => post(app, ep, req).await,

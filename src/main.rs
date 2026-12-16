@@ -2,6 +2,7 @@
 
 mod config;
 mod gateway;
+mod jwt;
 mod server;
 mod ui;
 mod upstream;

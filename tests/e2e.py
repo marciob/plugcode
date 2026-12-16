@@ -3017,34 +3017,95 @@ SETUP["LIFE7"] = lambda: None
 SETUP["OAUTH1"] = lambda: None
 
 
-@test("OAUTH1", "B.oauth an endpoint with auth = \"jwt\" shows its Protected Resource Metadata and is closed until the JWT check exists")
-def oauth_metadata(t, fx):
+def as_call(port, path, body=None):
+    r = http_req(port, "POST" if body is not None else "GET", path, json.dumps(body) if body is not None else None, {"Content-Type": "application/json"})
+    return r.msg
+
+
+@test("OAUTH1", "B.oauth an endpoint with auth = \"jwt\": metadata, and the JWT check with a fake authorization server")
+def oauth_jwt(t, fx):
     tok = mktok("oauth")
     up = MockHttp("up", 1, "dual")
+    asp = free_port()
+    fake = spawn(["node", os.path.join(ROOT, "tests", "oauth", "fake_as.mjs"), str(asp)])
+    iss = "http://127.0.0.1:%d" % asp
     gw = Gateway("oauth")
     gw.extra = 'public_url = "https://mcp.example.com/"'
-    gw.start(toml({"up": {"url": up.url}}, {"o": {"servers": ["up"], "auth": "jwt", "issuer": "https://login.example.com", "scopes": ["mcp"]}, "t": {"servers": ["up"], "token": tok}}))
     try:
+        t.ok(wait_until(lambda: http_req(asp, "GET", "/stats", timeout=2).status == 200, 6) is not None, "the fake authorization server starts (control)")
+        gw.start(toml({"up": {"url": up.url}}, {"o": {"servers": ["up"], "auth": "jwt", "issuer": iss, "scopes": ["mcp"]}, "p": {"servers": ["up"], "auth": "jwt", "issuer": iss}, "t": {"servers": ["up"], "token": tok}}))
         prm = "/.well-known/oauth-protected-resource/mcp/"
         r = http_req(gw.port, "GET", prm + "o")
-        t.eq(r.status, 200, "the metadata of the OAuth endpoint is served: %r" % r)
-        t.eq(r.msg, {"resource": "https://mcp.example.com/mcp/o", "authorization_servers": ["https://login.example.com"], "bearer_methods_supported": ["header"], "scopes_supported": ["mcp"]}, "the metadata names the resource, the authorization server and the scopes")
+        t.eq(r.msg, {"resource": "https://mcp.example.com/mcp/o", "authorization_servers": [iss], "bearer_methods_supported": ["header"], "scopes_supported": ["mcp"]}, "the metadata names the resource, the authorization server and the scopes")
         for name in ("t", "nope"):
             t.eq(http_req(gw.port, "GET", prm + name).status, 404, "no metadata for %s: an endpoint with a static token does not show that it exists" % name)
-        body = json.dumps({"jsonrpc": "2.0", "id": 1, "method": "ping"})
-        hdr = {"Content-Type": "application/json", "Accept": "application/json, text/event-stream"}
-        r = http_req(gw.port, "POST", "/mcp/o", body, hdr)
-        t.eq(r.status, 401, "the OAuth endpoint refuses a request with no token")
-        t.eq(r.h("www-authenticate"), 'Bearer resource_metadata="https://mcp.example.com%so"' % prm, "the 401 names the metadata (RFC 9728, 5.1)")
-        r = http_req(gw.port, "POST", "/mcp/o", body, dict(hdr, Authorization="Bearer " + tok))
-        t.eq(r.status, 401, "the OAuth endpoint refuses every token while the JWT check is not done (closed, not open)")
-        for name, h in (("t", dict(hdr, Authorization="Bearer wrong-token-0123456789abcdef")), ("nope", hdr)):
-            r = http_req(gw.port, "POST", "/mcp/" + name, body, h)
+        aud = "https://mcp.example.com/mcp/o"
+        now = int(time.time())
+        claims = {"iss": iss, "aud": aud, "sub": "me", "exp": now + 600, "iat": now, "scope": "mcp"}
+
+        def signed(key="k1", header=None, **change):
+            c = {k: v for k, v in dict(claims, **change).items() if v is not None}
+            return as_call(asp, "/sign", {"claims": c, "header": header or {}, "key": key})["token"]
+
+        def call(token, ep="o", path=None):
+            body = json.dumps({"jsonrpc": "2.0", "id": 1, "method": "ping"})
+            h = {"Content-Type": "application/json", "Accept": "application/json, text/event-stream"}
+            if token:
+                h["Authorization"] = "Bearer " + token
+            return http_req(gw.port, "POST", path or "/mcp/" + ep, body, h)
+
+        meta = 'resource_metadata="https://mcp.example.com%so"' % prm
+        r = call(None)
+        t.eq((r.status, r.h("www-authenticate")), (401, "Bearer " + meta), "no token: 401 that names the metadata (RFC 9728, 5.1)")
+        good = signed()
+        t.eq(call(good).status, 200, "a good ES256 token is accepted")
+        names = [x["name"] for x in result_of(gw.ep("o", good).rpc("tools/list", None, "modern"), "tools") or []]
+        t.ok("up__echo" in names, "with a good token, the endpoint lists the tools: %r" % names)
+        t.eq(call(signed("r1")).status, 200, "a good RS256 token is accepted")
+        fetched = as_call(asp, "/stats")["jwks"]
+        as_call(asp, "/publish", {"kid": "k2"})
+        t.eq(call(signed("k2")).status, 200, "a token of a new key is accepted: the gateway gets the keys again")
+        t.eq(as_call(asp, "/stats")["jwks"], fetched + 1, "one more fetch of the keys for the new key")
+        h, p_, s_ = good.split(".")
+        other_c = base64.urlsafe_b64encode(json.dumps(dict(claims, sub="someone else")).encode()).decode().rstrip("=")
+        none_h = base64.urlsafe_b64encode(json.dumps({"alg": "none", "typ": "at+jwt", "kid": "k1"}).encode()).decode().rstrip("=")
+        bad = {
+            "not a JWT": secrets.token_urlsafe(32),
+            "another endpoint": signed(aud="https://mcp.example.com/mcp/p"),
+            "no audience": signed(aud=None),
+            "expired": signed(exp=now - 120),
+            "no exp": signed(exp=None),
+            "other key": signed("other"),
+            "changed signature": "%s.%s.%s%s%s" % (h, p_, s_[:10], "B" if s_[10] == "A" else "A", s_[11:]),
+            "changed payload": "%s.%s.%s" % (h, other_c, s_),
+            "other issuer": signed(iss="https://evil.example"),
+            "typ JWT": signed(header={"typ": "JWT"}),
+            "alg none": "%s.%s." % (none_h, p_),
+            "static token of another endpoint": tok,
+        }
+        for label, b in bad.items():
+            r = call(b)
+            t.eq((r.status, (r.h("www-authenticate") or "")), (401, 'Bearer error="invalid_token", ' + meta), "refused with 401 invalid_token: %s" % label)
+        r = call(signed(scope="other"))
+        t.eq((r.status, r.h("www-authenticate")), (403, 'Bearer error="insufficient_scope", scope="mcp", ' + meta), "a token without the scope gets 403 insufficient_scope")
+        t.eq(call(good, path="/mcp/o/" + good).status, 401, "a token in the URL is not accepted")
+        before = as_call(asp, "/stats")["jwks"]
+        call(signed(iss="https://evil.example", header={"kid": "unknown"}))
+        call(signed("other"))
+        call(signed("other"))
+        t.eq(as_call(asp, "/stats")["jwks"] - before, 0, "unknown keys and other issuers do not make the gateway fetch the keys again within 30 s")
+        t.eq(call(signed(aud="https://mcp.example.com/mcp/p", scope=None), ep="p").status, 200, "an endpoint with no scopes accepts a token for its own audience")
+        for name, hdr in (("t", "Bearer wrong-token-0123456789abcdef"), ("nope", None)):
+            h2 = {"Content-Type": "application/json", "Accept": "application/json, text/event-stream"}
+            if hdr:
+                h2["Authorization"] = hdr
+            r = http_req(gw.port, "POST", "/mcp/" + name, json.dumps({"jsonrpc": "2.0", "id": 1, "method": "ping"}), h2)
             t.eq((r.status, r.h("www-authenticate")), (401, "Bearer"), "endpoint %s: a plain 401, with no metadata" % name)
         t.eq(gw.ep("t", tok).rpc("ping").status, 200, "the endpoint with a static token still works")
     finally:
         gw.stop()
         up.stop()
+        stop_proc(fake)
 
 
 @test("LIFE7", "D.slow an origin that accepts connections and never answers does not slow the other servers of the endpoint")
