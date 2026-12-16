@@ -185,7 +185,7 @@ proxy in front of the gateway. The gateway does not do TLS for clients.
 
 ## Status
 
-Version 0.1. These parts are not done:
+Version 0.2. These parts are not done:
 
 - **OAuth.** The gateway does not log in to a remote server with OAuth, and it is not an
   OAuth server for clients. Use static headers for servers and a bearer token (or
