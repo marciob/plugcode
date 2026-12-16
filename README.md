@@ -24,7 +24,7 @@ Cursor  ──► /mcp/code ───┘                 └──► notes  (re
   servers and tools.
 - **Change one time.** The gateway reads the file again when it changes. Open clients get
   a `list_changed` notification.
-- **Closed by default.** Each endpoint needs a token. The gateway listens on `127.0.0.1`.
+- **Closed by default.** Each endpoint needs a token or an OAuth login. The gateway listens on `127.0.0.1`.
   An endpoint sees only what you put in it.
 - **Both protocol eras.** It speaks MCP `2026-07-28` (stateless) and the older revisions
   (`2025-11-25` to `2024-11-05`) to clients and to servers, and it translates between them.
@@ -125,6 +125,7 @@ token_sha256 = "…"                           # run: plugcode token
 | `resources`, `prompts` | Show resources and prompts of the servers. | `true`; `false` when `tools` or `deny` is set |
 | `url_token` | Accept the token in the URL: `/mcp/<name>/<token>`. | `false` |
 | `auth = "none"` | No token. Permitted only when `listen` is a loopback address. | |
+| `auth = "jwt"` | Clients log in with OAuth at your authorization server. See [OAuth](#oauth). | |
 
 A tool that an endpoint does not permit gives the same answer as a tool that does not
 exist.
@@ -146,7 +147,54 @@ exist.
 
 Top-level keys: `listen` (`127.0.0.1:8808`), `workers` (`1`; `0` = one per CPU core),
 `max_body` (4 MiB), `allowed_origins` (none), `cache_dir` (`~/.cache/plugcode`, `"off"`
-to disable).
+to disable), `public_url` (none; necessary for `auth = "jwt"`).
+
+## OAuth
+
+Cloud clients such as claude.ai and ChatGPT connect to a remote MCP server with OAuth. With
+`auth = "jwt"`, the client logs in at your authorization server (for example Auth0,
+Keycloak, Ory or your own), and the gateway checks the access token (a JWT) of each request.
+The gateway does not issue tokens.
+
+```toml
+public_url = "https://mcp.example.com"     # the address of your HTTPS tunnel or proxy
+
+[endpoints.all]
+servers = ["files", "notes"]
+auth = "jwt"
+issuer = "https://login.example.com"
+scopes = ["mcp"]
+```
+
+The client gets the URL `https://mcp.example.com/mcp/all`. It finds the rest by itself.
+
+| Key | Meaning | Default |
+|---|---|---|
+| `issuer` | The URL of the authorization server, exactly as in the `iss` of its tokens. | necessary |
+| `audience` | The `aud` that a token must have. | the endpoint URL |
+| `scopes` | The scopes that a token must have, all of them. | none |
+| `jwks_url` | The address of the public keys. | from the metadata of `issuer` |
+| `require_at_jwt` | Accept only tokens with `typ` = `at+jwt` (RFC 9068). Set `false` if your server writes `JWT`. | `true` |
+
+What the gateway does:
+
+- It serves the Protected Resource Metadata of the endpoint (RFC 9728) at
+  `/.well-known/oauth-protected-resource/mcp/<name>`. A request with no valid token gets
+  `401` with a `WWW-Authenticate` header that names this address.
+- It gets the keys from the metadata of the issuer (RFC 8414, then OpenID Connect), or from
+  `jwks_url`. It keeps them for one hour. A token with a new key id makes it get the keys
+  again, at most once in 30 s.
+- It accepts ES256, RS256 and EdDSA. It checks the signature, `typ`, `iss`, `aud`, `exp`,
+  `nbf` and the scopes (`scope`, or `scp`). It accepts 60 s of clock difference.
+- A token without the scopes gets `403 insufficient_scope`. Other bad tokens get
+  `401 invalid_token`.
+- A stream (GET, or a subscription) ends when the token of its request expires.
+- An endpoint with a static token shows no metadata. A wrong name and a wrong token still
+  get the same answer.
+
+Set `audience` to the endpoint URL in your authorization server, or set `audience` here to
+what your server writes in `aud`. A token for one endpoint must not open another endpoint:
+give each endpoint its own audience.
 
 ## How it stays small
 
@@ -163,15 +211,15 @@ to disable).
 
 ## Security
 
-- Each endpoint needs a token. A configuration without a token does not load.
+- Each endpoint needs a token or `auth = "jwt"`. A configuration without one does not load.
 - The gateway compares the SHA-256 of tokens in constant time. A wrong token and a wrong
   endpoint name get the same answer.
 - The default address is `127.0.0.1`. `auth = "none"` is refused on other addresses.
 - A request with an `Origin` header that is not permitted gets `403` (DNS rebinding).
 - A local server gets a clean environment: `PATH`, `HOME`, a few locale variables, and
   what you write in `env`. It does not get the secrets of the gateway or of other servers.
-- The gateway makes no outgoing connection apart from the servers in the file. It has no
-  telemetry and no update check.
+- The gateway makes no outgoing connection apart from the servers in the file and, with
+  `auth = "jwt"`, the authorization server. It has no telemetry and no update check.
 - The token is not in the configuration file when you use `token_sha256`.
 
 To use an endpoint from a cloud client (ChatGPT, Gemini), put an HTTPS tunnel or a reverse
@@ -187,9 +235,10 @@ proxy in front of the gateway. The gateway does not do TLS for clients.
 
 Version 0.2. These parts are not done:
 
-- **OAuth.** The gateway does not log in to a remote server with OAuth, and it is not an
-  OAuth server for clients. Use static headers for servers and a bearer token (or
-  `url_token`) for clients.
+- **OAuth: the gateway as an authorization server.** With `auth = "jwt"` you need your own
+  authorization server. A built-in login (password, passkey, Google) is planned.
+- **OAuth to origin servers.** The gateway does not log in to a remote server with OAuth.
+  Use static headers.
 - **The old HTTP+SSE transport for clients.** A remote server can use it; the gateway finds
   that out automatically. A client must use Streamable HTTP or stdio.
 - **Sampling, elicitation and roots** for legacy servers. A client and a server that both
