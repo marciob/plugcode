@@ -1,5 +1,6 @@
 //! plugcode: one small binary that merges any MCP servers into as many endpoints as you want.
 
+mod authz;
 mod config;
 mod gateway;
 mod jwt;
@@ -20,6 +21,7 @@ USAGE
   plugcode ui [-c FILE]          Start the gateway and open the configuration page in the browser.
   plugcode init [-c FILE]        Write a first configuration file with a new token.
   plugcode token                 Make a new token for an endpoint.
+  plugcode passwd [--stdin]      Make the password line for [login] (OAuth login at the gateway).
   plugcode check [-c FILE]       Connect to each server and show what each endpoint sees.
   plugcode stdio NAME [-c FILE]  Serve the endpoint NAME on stdin and stdout.
   plugcode version
@@ -120,6 +122,7 @@ fn main() {
             println!("Token (give it to the client; it is not shown again):\n  {t}\n\nLine for the endpoint in the configuration file:\n  token_sha256 = \"{}\"", util::hex(&util::sha256(t.as_bytes())));
         }
         "check" => check(cfg_path),
+        "passwd" => passwd(args.iter().any(|a| a == "--stdin")),
         "stdio" => {
             let Some(name) = args.get(1) else { die("stdio needs the name of an endpoint") };
             util::set_log_level(util::LOG_LEVEL.load(std::sync::atomic::Ordering::Relaxed).min(1));
@@ -134,6 +137,45 @@ fn main() {
         "version" | "--version" | "-V" => println!("plugcode {}", util::VERSION),
         "help" | "--help" | "-h" => print!("{HELP}"),
         other => die(format!("\"{other}\" is not a command. Run `plugcode help`")),
+    }
+}
+
+/// Read a password from the terminal with no echo, or one line from stdin.
+fn read_password(prompt: &str, stdin: bool) -> String {
+    use std::io::{BufRead, Write};
+    if stdin {
+        let mut line = String::new();
+        std::io::stdin().lock().read_line(&mut line).unwrap_or_else(|e| die(e));
+        return line.trim_end_matches(['\r', '\n']).to_string();
+    }
+    let tty = std::fs::OpenOptions::new().read(true).write(true).open("/dev/tty").unwrap_or_else(|_| die("no terminal; use --stdin"));
+    let stty = |arg: &str| std::process::Command::new("stty").arg(arg).stdin(tty.try_clone().unwrap()).status();
+    let mut out = tty.try_clone().unwrap();
+    let _ = write!(out, "{prompt}");
+    let _ = out.flush();
+    let _ = stty("-echo");
+    let mut line = String::new();
+    let r = std::io::BufReader::new(tty.try_clone().unwrap()).read_line(&mut line);
+    let _ = stty("echo");
+    let _ = writeln!(out);
+    r.unwrap_or_else(|e| die(e));
+    line.trim_end_matches(['\r', '\n']).to_string()
+}
+
+/// `plugcode passwd`: make the password line for `[login]`.
+fn passwd(stdin: bool) {
+    let p = read_password("New password: ", stdin);
+    if p.chars().count() < 12 {
+        die("the password must have 12 characters or more");
+    }
+    if !stdin && read_password("Type it again: ", false) != p {
+        die("the two passwords are not the same");
+    }
+    let line = authz::hash_password(&p);
+    if stdin {
+        println!("{line}");
+    } else {
+        println!("\nPut these lines in the configuration file:\n\n[login]\npassword = \"{line}\"\n\nThen set auth = \"login\" on an endpoint, and public_url at the top of the file.");
     }
 }
 

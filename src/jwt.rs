@@ -194,7 +194,7 @@ fn slots() -> &'static Mutex<HashMap<String, Slot>> {
     S.get_or_init(Default::default)
 }
 
-async fn get(url: &str) -> Result<Bytes, String> {
+pub(crate) async fn get(url: &str) -> Result<Bytes, String> {
     let req = hyper::Request::get(url).header("accept", "application/json").body(Full::new(Bytes::new())).map_err(|e| e.to_string())?;
     let res = tokio::time::timeout(Duration::from_secs(10), crate::upstream::http_client().request(req)).await.map_err(|_| "no answer in 10 s".to_string())?.map_err(|e| e.to_string())?;
     if res.status() != 200 {
@@ -306,7 +306,7 @@ mod tests {
     use ring::signature::{EcdsaKeyPair, Ed25519KeyPair, KeyPair, ECDSA_P256_SHA256_FIXED_SIGNING};
 
     fn cfg() -> OAuthCfg {
-        OAuthCfg { resource: "https://g/mcp/e".into(), issuer: "https://as".into(), audience: "https://g/mcp/e".into(), scopes: vec!["mcp".into()], jwks_url: None, require_at_jwt: true }
+        OAuthCfg { resource: "https://g/mcp/e".into(), issuer: "https://as".into(), audience: "https://g/mcp/e".into(), scopes: vec!["mcp".into()], jwks_url: None, require_at_jwt: true, local: false }
     }
 
     fn enc(v: &Value) -> String {

@@ -126,6 +126,7 @@ token_sha256 = "…"                           # run: plugcode token
 | `url_token` | Accept the token in the URL: `/mcp/<name>/<token>`. | `false` |
 | `auth = "none"` | No token. Permitted only when `listen` is a loopback address. | |
 | `auth = "jwt"` | Clients log in with OAuth at your authorization server. See [OAuth](#oauth). | |
+| `auth = "login"` | Clients log in with OAuth at the gateway, with your password. See [Login at the gateway](#login-at-the-gateway). | |
 
 A tool that an endpoint does not permit gives the same answer as a tool that does not
 exist.
@@ -147,7 +148,7 @@ exist.
 
 Top-level keys: `listen` (`127.0.0.1:8808`), `workers` (`1`; `0` = one per CPU core),
 `max_body` (4 MiB), `allowed_origins` (none), `cache_dir` (`~/.cache/plugcode`, `"off"`
-to disable), `public_url` (none; necessary for `auth = "jwt"`).
+to disable), `public_url` (none; necessary for `auth = "jwt"` and `auth = "login"`), `[login]` (none).
 
 ## OAuth
 
@@ -196,6 +197,50 @@ Set `audience` to the endpoint URL in your authorization server, or set `audienc
 what your server writes in `aud`. A token for one endpoint must not open another endpoint:
 give each endpoint its own audience.
 
+### Login at the gateway
+
+With no authorization server, the gateway can be one. You log in with a password when a
+client connects.
+
+1. Make the password line:
+
+   ```sh
+   plugcode passwd
+   ```
+
+2. Put it in the file, and set `auth = "login"` on the endpoints:
+
+   ```toml
+   public_url = "https://mcp.example.com"
+
+   [login]
+   password = "pbkdf2-sha256$600000$…"     # written by `plugcode passwd`
+
+   [endpoints.all]
+   servers = ["files", "notes"]
+   auth = "login"
+   ```
+
+3. Give the client the URL `https://mcp.example.com/mcp/all`. The client opens a login page
+   in your browser. Type the password and click **Allow**.
+
+What the gateway does:
+
+- It serves the metadata of an authorization server (RFC 8414) at
+  `/.well-known/oauth-authorization-server`, and `/oauth/register`, `/oauth/authorize` and
+  `/oauth/token`.
+- A client registers itself (RFC 7591), or gives an HTTPS `client_id` with a Client ID
+  Metadata Document. The login page shows the name of the client, says when the gateway
+  did not check that name, and shows where the browser goes after the login.
+- PKCE (S256) and the `resource` parameter (RFC 8707) are necessary. A code works one time,
+  for 60 s. An access token is for one endpoint and works for one hour. A refresh token
+  works one time and for 30 days; a refresh token that a wrong client shows is revoked.
+- After 5 wrong passwords in one minute, the login waits for the rest of that minute.
+- The password is kept as a PBKDF2-SHA256 hash (600,000 iterations).
+- Two files, mode 600, next to the configuration file: `plugcode-oauth.key` (the signing
+  key) and `plugcode-oauth.json` (clients, and the SHA-256 of the refresh tokens). Delete
+  the key to make all tokens invalid at once.
+
 ## How it stays small
 
 - All clients share one connection to each origin server. Ten clients do not start ten
@@ -235,8 +280,8 @@ proxy in front of the gateway. The gateway does not do TLS for clients.
 
 Version 0.2. These parts are not done:
 
-- **OAuth: the gateway as an authorization server.** With `auth = "jwt"` you need your own
-  authorization server. A built-in login (password, passkey, Google) is planned.
+- **More login methods.** `auth = "login"` has only a password. A passkey and a login with
+  Google (OpenID Connect) are planned.
 - **OAuth to origin servers.** The gateway does not log in to a remote server with OAuth.
   Use static headers.
 - **The old HTTP+SSE transport for clients.** A remote server can use it; the gateway finds

@@ -19,6 +19,21 @@ struct RawConfig {
     servers: BTreeMap<String, RawServer>,
     #[serde(default)]
     endpoints: BTreeMap<String, RawEndpoint>,
+    login: Option<RawLogin>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawLogin {
+    method: Option<String>,
+    password: Option<String>,
+}
+
+/// `[login]`: how the owner logs in when a client connects to an `auth = "login"` endpoint.
+#[derive(Clone, PartialEq, Debug)]
+pub struct LoginCfg {
+    /// `pbkdf2-sha256$<iterations>$<salt>$<hash>`, made by `plugcode passwd`.
+    pub password: String,
 }
 
 #[derive(Deserialize)]
@@ -74,6 +89,8 @@ pub struct OAuthCfg {
     pub jwks_url: Option<String>,
     /// Accept only `typ` = `at+jwt` (RFC 9068). Some servers write `JWT`.
     pub require_at_jwt: bool,
+    /// `auth = "login"`: the gateway itself issues the tokens, with its own key.
+    pub local: bool,
 }
 
 #[derive(Clone, PartialEq, Debug)]
@@ -120,6 +137,9 @@ pub struct EndpointCfg {
 #[derive(Clone, Debug)]
 pub struct Config {
     pub listen: SocketAddr,
+    /// The address where clients reach the gateway, for example through a tunnel.
+    pub public_url: Option<String>,
+    pub login: Option<LoginCfg>,
     pub cache_dir: Option<std::path::PathBuf>,
     pub allowed_origins: Vec<String>,
     pub max_body: usize,
@@ -182,6 +202,23 @@ impl Config {
                 Some(u)
             }
         };
+        let login = match raw.login {
+            None => None,
+            Some(l) => {
+                match l.method.as_deref() {
+                    None | Some("password") => {}
+                    Some(m) => return Err(format!("login: method \"{m}\" is not available. Use \"password\"")),
+                }
+                let password = l.password.ok_or("login: no password. Run `plugcode passwd` and copy its line here")?;
+                if !crate::authz::password_format_ok(&password) {
+                    return Err("login: password is not a hash of `plugcode passwd`".into());
+                }
+                if public_url.is_none() {
+                    return Err("login needs public_url at the top of the file".into());
+                }
+                Some(LoginCfg { password })
+            }
+        };
         let mut servers = BTreeMap::new();
         for (name, s) in raw.servers {
             let w = format!("servers.{name}");
@@ -237,10 +274,21 @@ impl Config {
                 }
             }
             let jwt = e.auth.as_deref() == Some("jwt");
+            let local = e.auth.as_deref() == Some("login");
             if !jwt && (e.issuer.is_some() || e.audience.is_some() || e.scopes.is_some() || e.jwks_url.is_some() || e.require_at_jwt.is_some()) {
                 return Err(format!("{w}: issuer, audience, scopes, jwks_url and require_at_jwt apply only with auth = \"jwt\""));
             }
-            let oauth = if jwt {
+            let oauth = if local {
+                if e.token.is_some() || e.token_sha256.is_some() || e.url_token {
+                    return Err(format!("{w}: auth = \"login\" takes no token"));
+                }
+                if login.is_none() {
+                    return Err(format!("{w}: auth = \"login\" needs a [login] section. Run `plugcode passwd`"));
+                }
+                let base = public_url.as_deref().ok_or_else(|| format!("{w}: auth = \"login\" needs public_url at the top of the file"))?;
+                let resource = format!("{base}/mcp/{name}");
+                Some(OAuthCfg { audience: resource.clone(), resource, issuer: base.to_string(), scopes: Vec::new(), jwks_url: None, require_at_jwt: true, local: true })
+            } else if jwt {
                 if e.token.is_some() || e.token_sha256.is_some() {
                     return Err(format!("{w}: give only one of token, token_sha256 or auth = \"jwt\""));
                 }
@@ -262,12 +310,12 @@ impl Config {
                     return Err(format!("{w}: a scope is one word, with no space, quote or backslash"));
                 }
                 let resource = format!("{base}/mcp/{name}");
-                Some(OAuthCfg { audience: e.audience.unwrap_or_else(|| resource.clone()), resource, issuer, scopes: e.scopes.unwrap_or_default(), jwks_url: e.jwks_url, require_at_jwt: e.require_at_jwt.unwrap_or(true) })
+                Some(OAuthCfg { audience: e.audience.unwrap_or_else(|| resource.clone()), resource, issuer, scopes: e.scopes.unwrap_or_default(), jwks_url: e.jwks_url, require_at_jwt: e.require_at_jwt.unwrap_or(true), local: false })
             } else {
                 None
             };
             let token_hash = match (e.token, e.token_sha256, e.auth.as_deref()) {
-                (None, None, Some("jwt")) => None,
+                (None, None, Some("jwt" | "login")) => None,
                 (Some(t), None, None) => {
                     let t = expand(&t, &w)?;
                     if t.len() < 24 {
@@ -286,7 +334,7 @@ impl Config {
                     None
                 }
                 (None, None, None) => return Err(format!("{w}: no token. Run `plugcode token`, then set token_sha256. An endpoint without a token is refused")),
-                (None, None, Some(a)) => return Err(format!("{w}: auth \"{a}\" is not one of none, jwt")),
+                (None, None, Some(a)) => return Err(format!("{w}: auth \"{a}\" is not one of none, jwt, login")),
                 _ => return Err(format!("{w}: give only one of token, token_sha256 or auth = \"none\"")),
             };
             let open = e.tools.is_none() && e.deny.is_empty();
@@ -297,7 +345,7 @@ impl Config {
             Some(d) => Some(home(d)),
             None => std::env::var("HOME").ok().map(|h| std::path::PathBuf::from(h).join(".cache/plugcode")),
         };
-        Ok(Config { listen, cache_dir, allowed_origins: raw.allowed_origins, max_body: raw.max_body.unwrap_or(4 << 20), workers: match raw.workers { Some(0) => std::thread::available_parallelism().map(|n| n.get()).unwrap_or(1), Some(n) => n.min(256), None => DEFAULT_WORKERS }, servers, endpoints })
+        Ok(Config { listen, public_url, login, cache_dir, allowed_origins: raw.allowed_origins, max_body: raw.max_body.unwrap_or(4 << 20), workers: match raw.workers { Some(0) => std::thread::available_parallelism().map(|n| n.get()).unwrap_or(1), Some(n) => n.min(256), None => DEFAULT_WORKERS }, servers, endpoints })
     }
 
     pub fn load(path: &std::path::Path) -> Result<Config, String> {

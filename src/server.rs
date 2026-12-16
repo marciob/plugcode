@@ -116,12 +116,13 @@ fn bearer(req: &Request<Incoming>) -> Option<&str> {
 
 /// Check the JWT of a request to an endpoint with `auth = "jwt"`.
 /// `Ok`: the moment when the token expires. A stream ends then.
-async fn authorize_jwt(ep: &Endpoint, req: &Request<Incoming>, path_token: Option<&str>) -> Result<tokio::time::Instant, Resp> {
+async fn authorize_jwt(app: &App, ep: &Endpoint, req: &Request<Incoming>, path_token: Option<&str>) -> Result<tokio::time::Instant, Resp> {
     let o = ep.cfg.oauth.as_ref().expect("an OAuth endpoint");
     let meta = prm_url(o, &ep.name);
     // A token in the URL is never accepted here.
     let (None, Some(token)) = (path_token, bearer(req)) else { return Err(unauthorized(Some(&meta), None)) };
-    match crate::jwt::verify(o, token).await {
+    let checked = if o.local { crate::authz::verify(app, o, token) } else { crate::jwt::verify(o, token).await };
+    match checked {
         Ok(exp) => {
             let left = exp.saturating_sub(std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0));
             Ok(tokio::time::Instant::now() + Duration::from_secs(left))
@@ -207,6 +208,9 @@ fn origin_ok(app: &App, req: &Request<Incoming>) -> bool {
 
 pub async fn route(app: Arc<App>, req: Request<Incoming>) -> Result<Resp, Infallible> {
     let path = req.uri().path();
+    if crate::authz::is_path(path) {
+        return Ok(crate::authz::handle(&app, req).await);
+    }
     if let Some(name) = path.strip_prefix(PRM_PREFIX) {
         return Ok(match *req.method() {
             Method::GET | Method::HEAD => protected_resource(&app, name),
@@ -229,7 +233,7 @@ pub async fn route(app: Arc<App>, req: Request<Incoming>) -> Result<Resp, Infall
     }
     let oauth_ep = app.state().endpoints.get(name).filter(|e| e.cfg.oauth.is_some()).cloned();
     let (ep, until) = match oauth_ep {
-        Some(ep) => match authorize_jwt(&ep, &req, path_token).await {
+        Some(ep) => match authorize_jwt(&app, &ep, &req, path_token).await {
             Ok(until) => (ep, Some(until)),
             Err(r) => return Ok(r),
         },

@@ -3128,6 +3128,143 @@ def oauth_jwt(t, fx):
         stop_proc(fake)
 
 
+SETUP["OAUTH2"] = lambda: None
+
+
+@test("OAUTH2", "B.login the gateway as an authorization server: register, login page, code, token, refresh, restart, rate limit")
+def oauth_login(t, fx):
+    import hashlib
+    from urllib.parse import urlencode, urlsplit, parse_qs
+    tok = mktok("login")
+    up = MockHttp("up", 1, "dual")
+    pw = "correct horse battery staple"
+    out = subprocess.run([PLUG, "passwd", "--stdin"], input=pw + "\n", capture_output=True, text=True)
+    line = out.stdout.strip()
+    t.ok(line.startswith("pbkdf2-sha256$"), "plugcode passwd --stdin prints a hash: %r %r" % (line[:30], out.stderr))
+    short = subprocess.run([PLUG, "passwd", "--stdin"], input="short\n", capture_output=True, text=True)
+    t.ok(short.returncode != 0, "a password of less than 12 characters is refused")
+    gw = Gateway("login")
+    pub = "http://127.0.0.1:%d" % gw.port
+    gw.extra = 'public_url = "%s"\n[login]\npassword = "%s"\n' % (pub, line)
+    gw.start(toml({"up": {"url": up.url}}, {"a": {"servers": ["up"], "auth": "login"}, "b": {"servers": ["up"], "auth": "login"}, "t": {"servers": ["up"], "token": tok}}))
+    form_h = {"Content-Type": "application/x-www-form-urlencoded"}
+    cb = "http://127.0.0.1:9/cb"
+    try:
+        m = http_req(gw.port, "GET", "/.well-known/oauth-authorization-server").msg or {}
+        t.eq((m.get("issuer"), m.get("code_challenge_methods_supported"), m.get("registration_endpoint")), (pub, ["S256"], pub + "/oauth/register"), "the authorization server metadata (RFC 8414)")
+        prm = http_req(gw.port, "GET", "/.well-known/oauth-protected-resource/mcp/a").msg or {}
+        t.eq(prm.get("authorization_servers"), [pub], "the endpoint names the gateway as its authorization server")
+        r = http_req(gw.port, "POST", "/oauth/register", json.dumps({"redirect_uris": ["http://evil.example/cb"]}), {"Content-Type": "application/json"})
+        t.eq((r.status, (r.msg or {}).get("error")), (400, "invalid_redirect_uri"), "a redirect URI with http to another computer is refused")
+        r = http_req(gw.port, "POST", "/oauth/register", json.dumps({"redirect_uris": [cb], "client_name": "<b>Test</b> client"}), {"Content-Type": "application/json"})
+        t.eq(r.status, 201, "a client registers (RFC 7591): %r" % r)
+        cid = (r.msg or {}).get("client_id", "")
+        other = (http_req(gw.port, "POST", "/oauth/register", json.dumps({"redirect_uris": [cb]}), {"Content-Type": "application/json"}).msg or {}).get("client_id")
+
+        def pkce():
+            v = secrets.token_urlsafe(48)
+            return v, base64.urlsafe_b64encode(hashlib.sha256(v.encode()).digest()).decode().rstrip("=")
+
+        def open_page(resource="/mcp/a", client=None, **over):
+            v, c = pkce()
+            q = {"response_type": "code", "client_id": client or cid, "redirect_uri": cb, "code_challenge": c, "code_challenge_method": "S256", "state": "st8", "resource": pub + resource if resource else None}
+            q.update(over)
+            q = {k: x for k, x in q.items() if x is not None}
+            return v, http_req(gw.port, "GET", "/oauth/authorize?" + urlencode(q))
+
+        def answer(page, password, action="allow"):
+            mt = re.search(rb'name="tx" value="([^"]+)"', page.body)
+            return http_req(gw.port, "POST", "/oauth/authorize", urlencode({"tx": mt.group(1).decode() if mt else "", "password": password, "action": action}), form_h)
+
+        def loc(r):
+            u = urlsplit(r.h("location") or "")
+            return "%s://%s%s" % (u.scheme, u.netloc, u.path), {k: x[0] for k, x in parse_qs(u.query).items()}
+
+        def login(resource="/mcp/a", client=None):
+            v, pg = open_page(resource, client)
+            return v, loc(answer(pg, pw))[1].get("code")
+
+        def tok_req(**f):
+            return http_req(gw.port, "POST", "/oauth/token", urlencode(f), form_h)
+
+        v, pg = open_page()
+        t.eq(pg.status, 200, "the login page opens: %r" % pg)
+        t.ok(b"&lt;b&gt;Test&lt;/b&gt; client" in pg.body and b"<b>Test</b>" not in pg.body, "the client name is escaped in the page")
+        t.ok(b"did not check" in pg.body and b"127.0.0.1:9" in pg.body, "the page says that the name is not checked, and names the host of the redirect")
+        t.eq((pg.h("x-frame-options"), pg.h("cache-control")), ("DENY", "no-store"), "the page cannot be put in a frame, and is not cached")
+        _, r = open_page(redirect_uri="http://127.0.0.1:9/other")
+        t.eq((r.status, r.h("location")), (400, None), "a redirect URI that is not registered: an error page, no redirect")
+        _, r = open_page(code_challenge=None)
+        t.eq((r.status, loc(r)[1].get("error"), loc(r)[1].get("state")), (302, "invalid_request", "st8"), "no PKCE: an error to the client")
+        _, r = open_page(code_challenge_method="plain")
+        t.eq(loc(r)[1].get("error"), "invalid_request", "PKCE plain is refused")
+        _, r = open_page(resource="/mcp/t")
+        t.eq(loc(r)[1].get("error"), "invalid_target", "a resource that is not a login endpoint is refused")
+        _, r = open_page(resource=None)
+        t.eq(loc(r)[1].get("error"), "invalid_target", "no resource is refused (RFC 8707 is necessary)")
+        _, r = open_page(client="pcc_not_registered")
+        t.eq(r.status, 400, "a client that is not registered gets an error page")
+        r = answer(pg, "wrong password!!")
+        t.ok(r.status == 401 and b"The password is wrong" in r.body and r.h("location") is None, "a wrong password shows the page again: %r" % r)
+        r = answer(pg, pw)
+        base, q = loc(r)
+        t.eq((r.status, base, q.get("state"), q.get("iss")), (302, cb, "st8", pub), "the right password sends the browser back with a code, the state and iss (RFC 9207)")
+        code = q.get("code")
+        t.eq(answer(pg, pw).status, 400, "the login page works one time")
+        _, pg2 = open_page()
+        r = answer(pg2, "", action="deny")
+        t.eq(loc(r)[1].get("error"), "access_denied", "Deny sends access_denied")
+
+        r = tok_req(grant_type="authorization_code", code=code, code_verifier=pkce()[0], client_id=cid, redirect_uri=cb)
+        t.eq((r.status, (r.msg or {}).get("error")), (400, "invalid_grant"), "a wrong code_verifier is refused")
+        r = tok_req(grant_type="authorization_code", code=code, code_verifier=v, client_id=cid, redirect_uri=cb)
+        t.eq((r.msg or {}).get("error"), "invalid_grant", "a code works one time, also after a failed request")
+        v, code = login()
+        t.eq((tok_req(grant_type="authorization_code", code=code, code_verifier=v, client_id=other, redirect_uri=cb).msg or {}).get("error"), "invalid_grant", "the code of one client does not work for another client")
+        v, code = login()
+        t.eq((tok_req(grant_type="authorization_code", code=code, code_verifier=v, client_id=cid, redirect_uri=cb, resource=pub + "/mcp/b").msg or {}).get("error"), "invalid_target", "a code for endpoint a cannot get a token for endpoint b")
+        v, code = login()
+        r = tok_req(grant_type="authorization_code", code=code, code_verifier=v, client_id=cid, redirect_uri=cb, resource=pub + "/mcp/a")
+        t.eq((r.status, (r.msg or {}).get("token_type")), (200, "Bearer"), "the code gets tokens: %r" % r)
+        at, rt = (r.msg or {}).get("access_token", ""), (r.msg or {}).get("refresh_token", "")
+
+        def mcp(ep, token):
+            h = {"Content-Type": "application/json", "Accept": "application/json, text/event-stream", "Authorization": "Bearer " + token}
+            return http_req(gw.port, "POST", "/mcp/" + ep, json.dumps({"jsonrpc": "2.0", "id": 1, "method": "ping"}), h)
+
+        t.eq(mcp("a", at).status, 200, "the access token opens endpoint a")
+        names = [x["name"] for x in result_of(gw.ep("a", at).rpc("tools/list", None, "modern"), "tools") or []]
+        t.ok("up__echo" in names, "with the token, endpoint a lists the tools")
+        t.eq(mcp("b", at).status, 401, "the token of endpoint a does not open endpoint b")
+        t.eq(mcp("t", at).status, 401, "the token does not open an endpoint with a static token")
+        t.eq(mcp("a", tok).status, 401, "a static token does not open a login endpoint")
+        r = tok_req(grant_type="refresh_token", refresh_token=rt, client_id=cid)
+        t.eq(r.status, 200, "the refresh token gets new tokens")
+        at2, rt2 = (r.msg or {}).get("access_token", ""), (r.msg or {}).get("refresh_token", "")
+        t.eq(mcp("a", at2).status, 200, "the new access token works")
+        t.eq((tok_req(grant_type="refresh_token", refresh_token=rt, client_id=cid).msg or {}).get("error"), "invalid_grant", "a refresh token works one time")
+        t.eq((tok_req(grant_type="refresh_token", refresh_token=rt2, client_id=other).msg or {}).get("error"), "invalid_grant", "the refresh token of one client does not work for another client")
+        t.eq((tok_req(grant_type="refresh_token", refresh_token=rt2, client_id=cid).msg or {}).get("error"), "invalid_grant", "after that, the refresh token is revoked: it was shown to the wrong client")
+        v, code = login()
+        rt2 = (tok_req(grant_type="authorization_code", code=code, code_verifier=v, client_id=cid, redirect_uri=cb).msg or {}).get("refresh_token", "")
+        st = os.stat(os.path.join(gw.dir, "plugcode-oauth.json")).st_mode & 0o777
+        kst = os.stat(os.path.join(gw.dir, "plugcode-oauth.key")).st_mode & 0o777
+        t.eq((st, kst), (0o600, 0o600), "the key and the state files are private (600)")
+        t.ok(rt2 not in open(os.path.join(gw.dir, "plugcode-oauth.json")).read(), "the state file keeps no refresh token in clear text")
+        gw.stop()
+        gw.start()
+        t.eq(mcp("a", at2).status, 200, "after a restart, the access token still works (same key)")
+        r = tok_req(grant_type="refresh_token", refresh_token=rt2, client_id=cid)
+        t.eq(r.status, 200, "after a restart, the refresh token still works")
+        _, pg = open_page()
+        codes = [answer(pg, "wrong password %d" % i).status for i in range(6)]
+        t.eq(codes, [401] * 5 + [429], "after 5 wrong passwords in one minute, the login waits")
+        t.eq(answer(pg, pw).status, 429, "the right password also waits during that minute")
+    finally:
+        gw.stop()
+        up.stop()
+
+
 @test("LIFE7", "D.slow an origin that accepts connections and never answers does not slow the other servers of the endpoint")
 def life_blackhole(t, fx):
     tok = mktok("hole")
