@@ -3014,6 +3014,39 @@ class Blackhole:
 SETUP["LIFE7"] = lambda: None
 
 
+SETUP["OAUTH1"] = lambda: None
+
+
+@test("OAUTH1", "B.oauth an endpoint with auth = \"jwt\" shows its Protected Resource Metadata and is closed until the JWT check exists")
+def oauth_metadata(t, fx):
+    tok = mktok("oauth")
+    up = MockHttp("up", 1, "dual")
+    gw = Gateway("oauth")
+    gw.extra = 'public_url = "https://mcp.example.com/"'
+    gw.start(toml({"up": {"url": up.url}}, {"o": {"servers": ["up"], "auth": "jwt", "issuer": "https://login.example.com", "scopes": ["mcp"]}, "t": {"servers": ["up"], "token": tok}}))
+    try:
+        prm = "/.well-known/oauth-protected-resource/mcp/"
+        r = http_req(gw.port, "GET", prm + "o")
+        t.eq(r.status, 200, "the metadata of the OAuth endpoint is served: %r" % r)
+        t.eq(r.msg, {"resource": "https://mcp.example.com/mcp/o", "authorization_servers": ["https://login.example.com"], "bearer_methods_supported": ["header"], "scopes_supported": ["mcp"]}, "the metadata names the resource, the authorization server and the scopes")
+        for name in ("t", "nope"):
+            t.eq(http_req(gw.port, "GET", prm + name).status, 404, "no metadata for %s: an endpoint with a static token does not show that it exists" % name)
+        body = json.dumps({"jsonrpc": "2.0", "id": 1, "method": "ping"})
+        hdr = {"Content-Type": "application/json", "Accept": "application/json, text/event-stream"}
+        r = http_req(gw.port, "POST", "/mcp/o", body, hdr)
+        t.eq(r.status, 401, "the OAuth endpoint refuses a request with no token")
+        t.eq(r.h("www-authenticate"), 'Bearer resource_metadata="https://mcp.example.com%so"' % prm, "the 401 names the metadata (RFC 9728, 5.1)")
+        r = http_req(gw.port, "POST", "/mcp/o", body, dict(hdr, Authorization="Bearer " + tok))
+        t.eq(r.status, 401, "the OAuth endpoint refuses every token while the JWT check is not done (closed, not open)")
+        for name, h in (("t", dict(hdr, Authorization="Bearer wrong-token-0123456789abcdef")), ("nope", hdr)):
+            r = http_req(gw.port, "POST", "/mcp/" + name, body, h)
+            t.eq((r.status, r.h("www-authenticate")), (401, "Bearer"), "endpoint %s: a plain 401, with no metadata" % name)
+        t.eq(gw.ep("t", tok).rpc("ping").status, 200, "the endpoint with a static token still works")
+    finally:
+        gw.stop()
+        up.stop()
+
+
 @test("LIFE7", "D.slow an origin that accepts connections and never answers does not slow the other servers of the endpoint")
 def life_blackhole(t, fx):
     tok = mktok("hole")

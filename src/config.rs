@@ -9,6 +9,7 @@ use std::net::SocketAddr;
 #[serde(deny_unknown_fields)]
 struct RawConfig {
     listen: Option<String>,
+    public_url: Option<String>,
     cache_dir: Option<String>,
     #[serde(default)]
     allowed_origins: Vec<String>,
@@ -53,6 +54,20 @@ struct RawEndpoint {
     url_token: bool,
     resources: Option<bool>,
     prompts: Option<bool>,
+    issuer: Option<String>,
+    audience: Option<String>,
+    scopes: Option<Vec<String>>,
+}
+
+/// `auth = "jwt"`: an external authorization server issues the tokens of the endpoint.
+#[derive(Clone, PartialEq, Debug)]
+pub struct OAuthCfg {
+    /// The public URL of the endpoint. It is the `resource` of the Protected Resource Metadata.
+    pub resource: String,
+    pub issuer: String,
+    /// The `aud` that a token must have. Default: `resource`.
+    pub audience: String,
+    pub scopes: Vec<String>,
 }
 
 #[derive(Clone, PartialEq, Debug)]
@@ -83,8 +98,10 @@ pub struct ServerCfg {
 #[derive(Clone, PartialEq, Debug)]
 pub struct EndpointCfg {
     pub servers: Vec<String>,
-    /// SHA-256 of the bearer token. `None` only with `auth = "none"`.
+    /// SHA-256 of the bearer token. `None` with `auth = "none"` and with `auth = "jwt"`.
     pub token_hash: Option<[u8; 32]>,
+    /// Set only with `auth = "jwt"`.
+    pub oauth: Option<OAuthCfg>,
     /// Globs on `server__tool`. `None` = all tools of the servers.
     pub tools: Option<Vec<String>>,
     pub deny: Vec<String>,
@@ -127,6 +144,17 @@ fn expand(s: &str, what: &str) -> Result<String, String> {
     Ok(out)
 }
 
+/// HTTPS, or HTTP to this computer (for tests and for a local authorization server).
+fn https_or_loopback(u: &str) -> bool {
+    if u.starts_with("https://") && u.len() > 8 {
+        return true;
+    }
+    let Some(rest) = u.strip_prefix("http://") else { return false };
+    let host = rest.split(['/', '?', '#']).next().unwrap_or("");
+    let host = host.rsplit_once(':').filter(|(_, p)| p.bytes().all(|b| b.is_ascii_digit())).map_or(host, |(h, _)| h);
+    matches!(host, "localhost" | "127.0.0.1" | "[::1]")
+}
+
 fn home(p: &str) -> std::path::PathBuf {
     match p.strip_prefix("~/") {
         Some(r) => std::path::PathBuf::from(std::env::var("HOME").unwrap_or_default()).join(r),
@@ -138,6 +166,16 @@ impl Config {
     pub fn parse(text: &str) -> Result<Config, String> {
         let raw: RawConfig = toml::from_str(text).map_err(|e| e.to_string())?;
         let listen: SocketAddr = raw.listen.as_deref().unwrap_or("127.0.0.1:8808").parse().map_err(|_| "listen: write an address such as \"127.0.0.1:8808\"".to_string())?;
+        let public_url = match raw.public_url {
+            None => None,
+            Some(u) => {
+                let u = u.trim_end_matches('/').to_string();
+                if !https_or_loopback(&u) {
+                    return Err("public_url must start with https:// (http:// only for localhost or 127.0.0.1)".into());
+                }
+                Some(u)
+            }
+        };
         let mut servers = BTreeMap::new();
         for (name, s) in raw.servers {
             let w = format!("servers.{name}");
@@ -192,7 +230,29 @@ impl Config {
                     return Err(format!("{w}: the server \"{s}\" is not in [servers]"));
                 }
             }
+            let jwt = e.auth.as_deref() == Some("jwt");
+            if !jwt && (e.issuer.is_some() || e.audience.is_some() || e.scopes.is_some()) {
+                return Err(format!("{w}: issuer, audience and scopes apply only with auth = \"jwt\""));
+            }
+            let oauth = if jwt {
+                if e.token.is_some() || e.token_sha256.is_some() {
+                    return Err(format!("{w}: give only one of token, token_sha256 or auth = \"jwt\""));
+                }
+                if e.url_token {
+                    return Err(format!("{w}: url_token needs a token"));
+                }
+                let base = public_url.as_deref().ok_or_else(|| format!("{w}: auth = \"jwt\" needs public_url at the top of the file"))?;
+                let issuer = e.issuer.ok_or_else(|| format!("{w}: auth = \"jwt\" needs issuer, the URL of the authorization server"))?;
+                if !https_or_loopback(&issuer) {
+                    return Err(format!("{w}: issuer must start with https:// (http:// only for localhost or 127.0.0.1)"));
+                }
+                let resource = format!("{base}/mcp/{name}");
+                Some(OAuthCfg { audience: e.audience.unwrap_or_else(|| resource.clone()), resource, issuer, scopes: e.scopes.unwrap_or_default() })
+            } else {
+                None
+            };
             let token_hash = match (e.token, e.token_sha256, e.auth.as_deref()) {
+                (None, None, Some("jwt")) => None,
                 (Some(t), None, None) => {
                     let t = expand(&t, &w)?;
                     if t.len() < 24 {
@@ -211,10 +271,11 @@ impl Config {
                     None
                 }
                 (None, None, None) => return Err(format!("{w}: no token. Run `plugcode token`, then set token_sha256. An endpoint without a token is refused")),
+                (None, None, Some(a)) => return Err(format!("{w}: auth \"{a}\" is not one of none, jwt")),
                 _ => return Err(format!("{w}: give only one of token, token_sha256 or auth = \"none\"")),
             };
             let open = e.tools.is_none() && e.deny.is_empty();
-            endpoints.insert(name, EndpointCfg { servers: e.servers, token_hash, tools: e.tools, deny: e.deny, prefix: e.prefix.unwrap_or(true), url_token: e.url_token, resources: e.resources.unwrap_or(open), prompts: e.prompts.unwrap_or(open) });
+            endpoints.insert(name, EndpointCfg { servers: e.servers, token_hash, oauth, tools: e.tools, deny: e.deny, prefix: e.prefix.unwrap_or(true), url_token: e.url_token, resources: e.resources.unwrap_or(open), prompts: e.prompts.unwrap_or(open) });
         }
         let cache_dir = match raw.cache_dir.as_deref() {
             Some("") | Some("off") => None,
@@ -256,6 +317,26 @@ mod tests {
         assert!(Config::parse(&format!("{BASE}[endpoints.e]\nservers = [\"a\"]\nauth = \"none\"\ntypo = 1\n")).is_err());
         assert!(Config::parse("[servers.a__b]\ncommand=[\"x\"]\n").is_err());
         assert!(Config::parse("[servers.a]\ncommand=[\"x\"]\nurl=\"http://x\"\n").is_err());
+    }
+
+    #[test]
+    fn jwt_endpoint() {
+        let ep = "[endpoints.e]\nservers = [\"a\"]\nauth = \"jwt\"\nissuer = \"https://login.example.com\"\n";
+        assert!(Config::parse(&format!("{BASE}{ep}")).unwrap_err().contains("public_url"));
+        let c = Config::parse(&format!("public_url = \"https://mcp.example.com/\"\n{BASE}{ep}")).unwrap();
+        let e = &c.endpoints["e"];
+        assert!(e.token_hash.is_none());
+        let o = e.oauth.as_ref().unwrap();
+        assert_eq!(o.resource, "https://mcp.example.com/mcp/e");
+        assert_eq!(o.audience, o.resource);
+        let pu = "public_url = \"https://mcp.example.com\"\n";
+        assert!(Config::parse(&format!("{pu}{BASE}[endpoints.e]\nservers = [\"a\"]\nauth = \"jwt\"\n")).unwrap_err().contains("issuer"));
+        assert!(Config::parse(&format!("{pu}{BASE}{ep}token = \"0123456789abcdef01234567\"\n")).is_err());
+        assert!(Config::parse(&format!("{pu}{BASE}{ep}url_token = true\n")).is_err());
+        assert!(Config::parse(&format!("{pu}{BASE}[endpoints.e]\nservers = [\"a\"]\nauth = \"jwt\"\nissuer = \"http://login.example.com\"\n")).is_err());
+        assert!(Config::parse(&format!("{pu}{BASE}[endpoints.e]\nservers = [\"a\"]\ntoken = \"0123456789abcdef01234567\"\nissuer = \"https://x\"\n")).is_err());
+        assert!(Config::parse(&format!("public_url = \"http://example.com\"\n{BASE}{ep}")).is_err());
+        assert!(Config::parse(&format!("{BASE}[endpoints.e]\nservers = [\"a\"]\nauth = \"magic\"\n")).is_err());
     }
 
     #[test]

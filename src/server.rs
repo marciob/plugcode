@@ -90,9 +90,36 @@ fn sse_response(rx: mpsc::Receiver<Bytes>) -> Resp {
     r
 }
 
-fn unauthorized() -> Resp {
+fn unauthorized(meta: Option<&str>) -> Resp {
     let mut r = json(401, "{\"error\":\"unauthorized\"}".into());
-    r.headers_mut().insert("www-authenticate", HeaderValue::from_static("Bearer"));
+    // An OAuth endpoint names its Protected Resource Metadata (RFC 9728, section 5.1), so a
+    // client can find the authorization server.
+    let h = match meta {
+        Some(m) => HeaderValue::from_str(&format!("Bearer resource_metadata=\"{m}\"")).unwrap_or(HeaderValue::from_static("Bearer")),
+        None => HeaderValue::from_static("Bearer"),
+    };
+    r.headers_mut().insert("www-authenticate", h);
+    r
+}
+
+/// The path of the Protected Resource Metadata of an endpoint (RFC 9728, section 3.1).
+const PRM_PREFIX: &str = "/.well-known/oauth-protected-resource/mcp/";
+
+fn prm_url(o: &crate::config::OAuthCfg, name: &str) -> String {
+    let base = o.resource.strip_suffix(&format!("/mcp/{name}")).unwrap_or(&o.resource);
+    format!("{base}{PRM_PREFIX}{name}")
+}
+
+/// The Protected Resource Metadata of an OAuth endpoint. Other names get 404: an endpoint
+/// with a static token does not show that it exists.
+fn protected_resource(app: &App, name: &str) -> Resp {
+    let state = app.state();
+    let Some(o) = state.endpoints.get(name).and_then(|e| e.cfg.oauth.as_ref()) else { return reply(404, "text/plain", "not found\n") };
+    let scopes = o.scopes.iter().map(|s| json_str(s)).collect::<Vec<_>>().join(",");
+    let scopes = if o.scopes.is_empty() { String::new() } else { format!(",\"scopes_supported\":[{scopes}]") };
+    let mut r = json(200, format!("{{\"resource\":{},\"authorization_servers\":[{}],\"bearer_methods_supported\":[\"header\"]{scopes}}}", json_str(&o.resource), json_str(&o.issuer)));
+    r.headers_mut().insert("access-control-allow-origin", HeaderValue::from_static("*"));
+    r.headers_mut().insert("cache-control", HeaderValue::from_static("max-age=300"));
     r
 }
 
@@ -113,6 +140,12 @@ fn authorize(app: &App, req: &Request<Incoming>, name: &str, path_token: Option<
         return None;
     }
     let token = path_token.or(bearer);
+    // An OAuth endpoint takes only a JWT of its authorization server. The check of the JWT is
+    // not done yet, so the endpoint refuses all requests (closed, not open).
+    if ep.is_some_and(|e| e.cfg.oauth.is_some()) {
+        let _ = token;
+        return None;
+    }
     match ep.map(|e| e.cfg.token_hash) {
         // An endpoint with no token is permitted only on a loopback address, and the Host
         // header must be a loopback name: a web page cannot reach it through DNS rebinding.
@@ -141,6 +174,12 @@ fn origin_ok(app: &App, req: &Request<Incoming>) -> bool {
 
 pub async fn route(app: Arc<App>, req: Request<Incoming>) -> Result<Resp, Infallible> {
     let path = req.uri().path();
+    if let Some(name) = path.strip_prefix(PRM_PREFIX) {
+        return Ok(match *req.method() {
+            Method::GET | Method::HEAD => protected_resource(&app, name),
+            _ => reply(405, "text/plain", ""),
+        });
+    }
     let Some(rest) = path.strip_prefix("/mcp/") else {
         return Ok(if path == "/healthz" { reply(200, "text/plain", "ok\n") } else { reply(404, "text/plain", "not found\n") });
     };
@@ -155,7 +194,10 @@ pub async fn route(app: Arc<App>, req: Request<Incoming>) -> Result<Resp, Infall
     if !origin_ok(&app, &req) {
         return Ok(json(403, "{\"jsonrpc\":\"2.0\",\"error\":{\"code\":-32600,\"message\":\"this Origin is not permitted\"}}".into()));
     }
-    let Some(ep) = authorize(&app, &req, name, path_token) else { return Ok(unauthorized()) };
+    let Some(ep) = authorize(&app, &req, name, path_token) else {
+        let meta = if path_token.is_none() { app.state().endpoints.get(name).and_then(|e| e.cfg.oauth.as_ref().map(|o| prm_url(o, name))) } else { None };
+        return Ok(unauthorized(meta.as_deref()));
+    };
     Ok(match *req.method() {
         Method::POST => post(app, ep, req).await,
         // The stream of the legacy era for server-to-client messages.
@@ -344,7 +386,7 @@ fn listen(app: Arc<App>, ep: Arc<Endpoint>, sub: Option<String>, filter: Filter)
             };
             // The stream ends when the endpoint goes away or gets a new token.
             let state = app.state();
-            let Some(now) = state.endpoints.get(&ep.name).filter(|e| e.cfg.token_hash == ep.cfg.token_hash) else {
+            let Some(now) = state.endpoints.get(&ep.name).filter(|e| e.cfg.token_hash == ep.cfg.token_hash && e.cfg.oauth == ep.cfg.oauth) else {
                 if let Some(meta) = &meta {
                     let id = sub.as_deref().unwrap_or("null");
                     let _ = tx.send(sse_event(&format!("{{\"jsonrpc\":\"2.0\",\"id\":{id},\"result\":{{\"resultType\":\"complete\",{meta}}}}}"))).await;
